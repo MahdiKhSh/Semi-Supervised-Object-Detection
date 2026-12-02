@@ -1,0 +1,23 @@
+{
+  "format_version": 2,
+  "file": "ckpt_000012000.pth",
+  "sha256": "295407f9e5104aea802795a9ecdb2fd640748bdaddeb85df44b25b6d179039d9",
+  "size": 519221975,
+  "created_utc": "2026-12-01T20:10:56+00:00",
+  "host": "Abrishami",
+  "step": 12000,
+  "fingerprint": "9a991d6e461b89b7c43521b2c976c72cc5255a5bde11b91afd09bab6c705b7c8",
+  "config_fingerprint": "7130fed8abd90dcc17c2af60f99e08a2a965d08ef8eaa1c696caff1b9d846829",
+  "dataset_fingerprint": "4d30b5fba3449e785c486e5e3bd4836ea432ded20a7c94519ba1ac832355700f",
+  "variant": "soft_teacher",
+  "seed": 123,
+  "hardware": {
+    "device_type": "cuda",
+    "amp": "bf16",
+    "gpu_name": "NVIDIA A100-SXM4-80GB",
+    "torch": "2.10.0+cu128",
+    "torchvision": "0.25.0+cu128",
+    "cuda_runtime": "12.8",
+    "host": "Abrishami"
+  }
+}

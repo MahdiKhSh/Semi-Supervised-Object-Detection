@@ -1,0 +1,6 @@
+fraction_pct,method,seed,final_AP_pct,path,available,selection
+10,consistent_teacher,123,19.029224025276697,10pct_s123/consistent_teacher/last.pth,True,"highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+10,core_ssod,123,19.43896127634183,10pct_s123/core_ssod/last.pth,True,"highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+10,mean_teacher,123,18.402166741164823,10pct_s123/mean_teacher/last.pth,True,"highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+10,soft_teacher,123,18.10879038454088,10pct_s123/soft_teacher/last.pth,True,"highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+10,supervised,123,16.985532185231346,10pct_s123/supervised/last.pth,True,"highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
