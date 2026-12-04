@@ -12,11 +12,11 @@ python -m pip check
 python -m pytest -q
 ```
 
-The packaging commands are setup guidance, not a new validation of the delivered environment.
+The packaging commands are setup guidance, not a new validation of the delivered environment. For a small synthetic CPU smoke test (not a research result), run `python scripts/run_suite.py --preset smoke --device cpu --max-side 128 --warmup-steps 1 --train-steps 1 --output work_dirs/delivery_smoke`.
 
 ## Dataset
 
-Download BDD100K images and the legacy 2018 image labels. The training run used COCO-format converted labels, 70,000 training images and 10,000 validation images, with 10 detection classes. See `scripts/prepare_bdd100k.py --help` and the original [Windows setup guide](WINDOWS_ONE_CLICK.md) for dataset preparation. Match the recorded split manifests in [metadata/splits](../paper_results/metadata/splits/).
+Download BDD100K images and the legacy 2018 image labels. The training run used COCO-format converted labels, 70,000 training images and 10,000 validation images, with 10 detection classes. Use `python scripts/prepare_bdd100k.py --help` to inspect the conversion and split options. Match the recorded split manifests in [metadata/splits](../paper_results/metadata/splits/).
 
 ## Recorded protocol
 
@@ -36,7 +36,7 @@ Download BDD100K images and the legacy 2018 image labels. The training run used 
 | Evaluation | 6,000 and 12,000 steps; full validation |
 | CoRe calibration interval | 500 steps |
 
-The actual server launcher and command plan are archived as [run_v2_paper.py](../paper_results/metadata/run_v2_paper.py) and [experiment_plan.json](../paper_results/metadata/experiment_plan.json). They contain original server-specific paths and the original larger experiment schedule. Do not run the archived launcher unchanged: it checks the original commit and also schedules 5% experiments. Use the source CLI help and recorded commands to reproduce the 10% runs with your own paths. The original Windows/cloud launchers are retained for source completeness but their default budgets may differ from the reported experiment.
+The actual server launcher and command plan are archived as [run_v2_paper.py](../paper_results/metadata/run_v2_paper.py) and [experiment_plan.json](../paper_results/metadata/experiment_plan.json). They contain original server-specific paths and the original larger experiment schedule. Do not run the archived launcher unchanged: it checks the original commit and also schedules 5% experiments. Use the source CLI help and recorded commands to reproduce the 10% runs with your own paths. The original CLI and configuration code is retained for source completeness. Old root-level training shortcuts have been removed to prevent accidental execution of the unfinished 5% matrix.
 
 ## Checkpoints and evaluation
 

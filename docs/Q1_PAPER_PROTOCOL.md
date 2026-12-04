@@ -1,6 +1,6 @@
-# Q1 Journal Paper Protocol: CoRe-SSOD on BDD100K
+# CoRe-SSOD — original research design and protocol
 
-Target journals: **IEEE Transactions on Intelligent Transportation Systems (T-ITS)**, **IEEE Transactions on Intelligent Vehicles (T-IV)**, **Pattern Recognition**, or **Neural Networks**.
+Historical design document. It records the intended algorithm and larger experimental plan, not a completed publication. The delivered results are limited to the 10% study; the recorded run metadata and final tables take precedence over planned settings. Conformal guarantees and external SOTA have not been established.
 
 ---
 
@@ -14,7 +14,7 @@ Target journals: **IEEE Transactions on Intelligent Transportation Systems (T-IT
 3. **Small-object IoU collapse**: Fixed IoU localization gating rejects tiny BDD100K `traffic light`, `traffic sign`, and `pedestrian` instances under 1–2 px localization jitter.
 4. **False-negative background poisoning**: Hard binary filtering treats rejected uncertain objects as confident background, suppressing recall in night/rain scenes and rare classes.
 
-### Mathematical Formulation (Section 3 Ready — CoRe-SSOD v2)
+### Mathematical Formulation (Algorithm formulation)
 
 1. **Zero-Metadata Multi-Cue Photometric Degradation Risk $d(x) \in [0, 1]$** (`ssod_research/care_ssod.py`):
    Computed directly from unlabeled RGB pixels via luminance darkness, contrast deficit, dark-background specular glare, and dark-channel + low-chroma atmospheric haze (He et al., CVPR'09), partitioning scenes into `clear` ($d < 0.28$) and `degraded` ($d \ge 0.28$) without external weather labels.

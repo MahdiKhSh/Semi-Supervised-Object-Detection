@@ -1,6 +1,6 @@
 # Reproducible qualitative failure analysis
 
-Run RUN_VISUALIZE.cmd only after completing a native Windows core experiment.
+Use `python scripts/visualize_predictions.py --help` to inspect options, then provide the downloaded trained checkpoint and your local BDD100K validation images.
 This creates overlays on the genuine BDD100K validation images using the
 trained model weights; it does not synthesize or alter the source data.
 

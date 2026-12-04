@@ -6,7 +6,7 @@ Research implementation and experimental artifacts for 2D road-object detection 
 
 ## Results
 
-BDD100K legacy 2018 annotations, 10% nominal labeled training data, three seeds (42, 123, 2026), 10,000 validation images. All values below are percentages, mean ± sample standard deviation, measured at the final 12,000-step endpoint.
+BDD100K legacy 2018 annotations, 10% nominal labeled training data, three seeds (42, 123, 2026), 10,000 validation images. All values below are percentages, averaged across three seeds (AP also includes sample standard deviation), measured at the final 12,000-step endpoint.
 
 | Method | AP (50:95) | AP50 | AP75 | AP-S | AP-M | AP-L |
 |---|---:|---:|---:|---:|---:|---:|
@@ -49,7 +49,7 @@ The downloader verifies file size and SHA-256. Download all completed 10% checkp
 | `docs/` | Documentation and reproducibility notes |
 | `paper_results/` | Frozen experimental evidence, logs, figures, tables and checkpoint tools |
 
-The method uses photometric degradation cues, cross-view RoI probing, scale-aware localization consistency, conformal-inspired risk control and three-zone pseudo-label supervision. See the code and [protocol](docs/Q1_PAPER_PROTOCOL.md) for implementation details. Original baseline and shared utility code is retained for reproducibility.
+The method uses photometric degradation cues, cross-view RoI probing, scale-aware localization consistency, conformal-inspired risk control and three-zone pseudo-label supervision. See the code and [protocol](docs/Q1_PAPER_PROTOCOL.md) for implementation details. Original baseline and shared utility code is retained for reproducibility. Obsolete pilot and full-matrix launchers have been removed from the delivery root. See the reproducibility guide before launching any experiment.
 
 ## Dataset and limitations
 
