@@ -1,0 +1,450 @@
+[
+  {
+    "name": "05pct_s42_loss",
+    "caption": "05pct_s42: Training loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_sup",
+    "caption": "05pct_s42: Supervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_unsup",
+    "caption": "05pct_s42: Unsupervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_stability",
+    "caption": "05pct_s42: Stability loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_lr",
+    "caption": "05pct_s42: Learning rate; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_acceptance_pct",
+    "caption": "05pct_s42: Accepted candidates (%); raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_candidates",
+    "caption": "05pct_s42: Pseudo-label candidates; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_accepted",
+    "caption": "05pct_s42: Accepted pseudo-labels; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_zone1_count",
+    "caption": "05pct_s42: Zone 1 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_zone2_count",
+    "caption": "05pct_s42: Zone 2 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_degradation_mean",
+    "caption": "05pct_s42: Mean degradation; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_suppressed_bg",
+    "caption": "05pct_s42: Suppressed background; raw logged values (no interpolation)."
+  },
+  {
+    "name": "05pct_s42_core_ssod_clear_thresholds",
+    "caption": "05pct_s42, core_ssod, clear: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_clear_risk",
+    "caption": "05pct_s42, core_ssod, clear: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_clear_fdr_recall",
+    "caption": "05pct_s42, core_ssod, clear: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_clear_effective_n",
+    "caption": "05pct_s42, core_ssod, clear: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_degraded_thresholds",
+    "caption": "05pct_s42, core_ssod, degraded: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_degraded_risk",
+    "caption": "05pct_s42, core_ssod, degraded: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_degraded_fdr_recall",
+    "caption": "05pct_s42, core_ssod, degraded: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "05pct_s42_core_ssod_degraded_effective_n",
+    "caption": "05pct_s42, core_ssod, degraded: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_final_ap",
+    "caption": "10pct_s123: completed endpoint AP; missing runs omitted."
+  },
+  {
+    "name": "10pct_s123_all_metrics",
+    "caption": "10pct_s123: six final COCO metrics."
+  },
+  {
+    "name": "10pct_s123_eval_AP",
+    "caption": "10pct_s123: AP on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_eval_AP50",
+    "caption": "10pct_s123: AP50 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_eval_AP75",
+    "caption": "10pct_s123: AP75 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_eval_AP_small",
+    "caption": "10pct_s123: AP_small on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_eval_AP_medium",
+    "caption": "10pct_s123: AP_medium on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_eval_AP_large",
+    "caption": "10pct_s123: AP_large on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s123_loss",
+    "caption": "10pct_s123: Training loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_sup",
+    "caption": "10pct_s123: Supervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_unsup",
+    "caption": "10pct_s123: Unsupervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_stability",
+    "caption": "10pct_s123: Stability loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_lr",
+    "caption": "10pct_s123: Learning rate; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_acceptance_pct",
+    "caption": "10pct_s123: Accepted candidates (%); raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_candidates",
+    "caption": "10pct_s123: Pseudo-label candidates; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_accepted",
+    "caption": "10pct_s123: Accepted pseudo-labels; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_zone1_count",
+    "caption": "10pct_s123: Zone 1 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_zone2_count",
+    "caption": "10pct_s123: Zone 2 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_degradation_mean",
+    "caption": "10pct_s123: Mean degradation; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_suppressed_bg",
+    "caption": "10pct_s123: Suppressed background; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_quality_sum",
+    "caption": "10pct_s123: Quality sum; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s123_core_ssod_clear_thresholds",
+    "caption": "10pct_s123, core_ssod, clear: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_clear_risk",
+    "caption": "10pct_s123, core_ssod, clear: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_clear_fdr_recall",
+    "caption": "10pct_s123, core_ssod, clear: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_clear_effective_n",
+    "caption": "10pct_s123, core_ssod, clear: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_degraded_thresholds",
+    "caption": "10pct_s123, core_ssod, degraded: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_degraded_risk",
+    "caption": "10pct_s123, core_ssod, degraded: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_degraded_fdr_recall",
+    "caption": "10pct_s123, core_ssod, degraded: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s123_core_ssod_degraded_effective_n",
+    "caption": "10pct_s123, core_ssod, degraded: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_final_ap",
+    "caption": "10pct_s2026: completed endpoint AP; missing runs omitted."
+  },
+  {
+    "name": "10pct_s2026_all_metrics",
+    "caption": "10pct_s2026: six final COCO metrics."
+  },
+  {
+    "name": "10pct_s2026_eval_AP",
+    "caption": "10pct_s2026: AP on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_eval_AP50",
+    "caption": "10pct_s2026: AP50 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_eval_AP75",
+    "caption": "10pct_s2026: AP75 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_eval_AP_small",
+    "caption": "10pct_s2026: AP_small on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_eval_AP_medium",
+    "caption": "10pct_s2026: AP_medium on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_eval_AP_large",
+    "caption": "10pct_s2026: AP_large on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s2026_loss",
+    "caption": "10pct_s2026: Training loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_sup",
+    "caption": "10pct_s2026: Supervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_unsup",
+    "caption": "10pct_s2026: Unsupervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_stability",
+    "caption": "10pct_s2026: Stability loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_lr",
+    "caption": "10pct_s2026: Learning rate; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_acceptance_pct",
+    "caption": "10pct_s2026: Accepted candidates (%); raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_candidates",
+    "caption": "10pct_s2026: Pseudo-label candidates; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_accepted",
+    "caption": "10pct_s2026: Accepted pseudo-labels; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_zone1_count",
+    "caption": "10pct_s2026: Zone 1 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_zone2_count",
+    "caption": "10pct_s2026: Zone 2 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_degradation_mean",
+    "caption": "10pct_s2026: Mean degradation; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_suppressed_bg",
+    "caption": "10pct_s2026: Suppressed background; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_quality_sum",
+    "caption": "10pct_s2026: Quality sum; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_clear_thresholds",
+    "caption": "10pct_s2026, core_ssod, clear: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_clear_risk",
+    "caption": "10pct_s2026, core_ssod, clear: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_clear_fdr_recall",
+    "caption": "10pct_s2026, core_ssod, clear: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_clear_effective_n",
+    "caption": "10pct_s2026, core_ssod, clear: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_degraded_thresholds",
+    "caption": "10pct_s2026, core_ssod, degraded: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_degraded_risk",
+    "caption": "10pct_s2026, core_ssod, degraded: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_degraded_fdr_recall",
+    "caption": "10pct_s2026, core_ssod, degraded: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s2026_core_ssod_degraded_effective_n",
+    "caption": "10pct_s2026, core_ssod, degraded: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_final_ap",
+    "caption": "10pct_s42: completed endpoint AP; missing runs omitted."
+  },
+  {
+    "name": "10pct_s42_all_metrics",
+    "caption": "10pct_s42: six final COCO metrics."
+  },
+  {
+    "name": "10pct_s42_eval_AP",
+    "caption": "10pct_s42: AP on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_eval_AP50",
+    "caption": "10pct_s42: AP50 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_eval_AP75",
+    "caption": "10pct_s42: AP75 on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_eval_AP_small",
+    "caption": "10pct_s42: AP_small on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_eval_AP_medium",
+    "caption": "10pct_s42: AP_medium on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_eval_AP_large",
+    "caption": "10pct_s42: AP_large on full validation; recorded evaluation points only."
+  },
+  {
+    "name": "10pct_s42_loss",
+    "caption": "10pct_s42: Training loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_sup",
+    "caption": "10pct_s42: Supervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_unsup",
+    "caption": "10pct_s42: Unsupervised loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_stability",
+    "caption": "10pct_s42: Stability loss; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_lr",
+    "caption": "10pct_s42: Learning rate; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_acceptance_pct",
+    "caption": "10pct_s42: Accepted candidates (%); raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_candidates",
+    "caption": "10pct_s42: Pseudo-label candidates; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_accepted",
+    "caption": "10pct_s42: Accepted pseudo-labels; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_zone1_count",
+    "caption": "10pct_s42: Zone 1 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_zone2_count",
+    "caption": "10pct_s42: Zone 2 count; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_degradation_mean",
+    "caption": "10pct_s42: Mean degradation; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_suppressed_bg",
+    "caption": "10pct_s42: Suppressed background; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_quality_sum",
+    "caption": "10pct_s42: Quality sum; raw logged values (no interpolation)."
+  },
+  {
+    "name": "10pct_s42_core_ssod_clear_thresholds",
+    "caption": "10pct_s42, core_ssod, clear: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_clear_risk",
+    "caption": "10pct_s42, core_ssod, clear: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_clear_fdr_recall",
+    "caption": "10pct_s42, core_ssod, clear: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_clear_effective_n",
+    "caption": "10pct_s42, core_ssod, clear: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_degraded_thresholds",
+    "caption": "10pct_s42, core_ssod, degraded: thresholds. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_degraded_risk",
+    "caption": "10pct_s42, core_ssod, degraded: risk. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_degraded_fdr_recall",
+    "caption": "10pct_s42, core_ssod, degraded: fdr_recall. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_s42_core_ssod_degraded_effective_n",
+    "caption": "10pct_s42, core_ssod, degraded: effective_n. Risk-target violations are retained."
+  },
+  {
+    "name": "10pct_paired_mean_sd",
+    "caption": "10% labeled: mean \u00b1 sample SD of 3 complete paired seeds (black dots); SD unavailable if n=1."
+  },
+  {
+    "name": "10pct_paired_all_metrics",
+    "caption": "10% labeled: paired mean and sample SD across all six metrics; n=3."
+  },
+  {
+    "name": "10pct_paired_gains",
+    "caption": "10% labeled: paired final AP differences; no significance claim."
+  },
+  {
+    "name": "experiment_progress",
+    "caption": "Progress from final CSV and last logged step; not a wall-clock estimate."
+  },
+  {
+    "name": "observed_runtime",
+    "caption": "Trainer-reported elapsed time; not GPU kernel timing or isolated benchmark."
+  }
+]

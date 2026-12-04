@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "file": "last.pth",
+  "sha256": "7fcd349ec74c024725c61cb3cad6778a689ab1f18ab8b5da957d3fe9979bbe32",
+  "size": 519223383,
+  "created_utc": "2026-12-02T10:34:21+00:00",
+  "host": "Abrishami",
+  "step": 12000,
+  "fingerprint": "13647975e153e010e58b3e782cb807746ae87d8abbb9950ac68193797d958caa",
+  "config_fingerprint": "e584ca513ff61a43e6373214e203d3987d8759524043fb7f4824ee3df826a4b8",
+  "dataset_fingerprint": "77045c425c8724d14e2075063a21c74f464983cf623e1c26943a276be3fcf1c9",
+  "variant": "core_ssod",
+  "seed": 2026,
+  "hardware": {
+    "device_type": "cuda",
+    "amp": "bf16",
+    "gpu_name": "NVIDIA A100-SXM4-80GB",
+    "torch": "2.10.0+cu128",
+    "torchvision": "0.25.0+cu128",
+    "cuda_runtime": "12.8",
+    "host": "Abrishami"
+  },
+  "source_checkpoint": "ckpt_000012000.pth"
+}

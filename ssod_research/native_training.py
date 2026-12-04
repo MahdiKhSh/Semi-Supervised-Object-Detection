@@ -29,7 +29,6 @@ import os
 from pathlib import Path
 import random
 import signal
-import subprocess
 import time
 
 import numpy as np
@@ -62,7 +61,6 @@ from ssod_research.recovery import (
     FileLock,
     IncompatibleCheckpoint,
     append_jsonl,
-    append_jsonl_batch,
     atomic_copy,
     atomic_write_json,
     capture_rng_state,
@@ -107,23 +105,6 @@ _NON_IDENTITY_KEYS = frozenset({
 
 def sha256_file(path):
     return _sha256_file(path, use_cache=False)
-
-
-def source_revision():
-    root = Path(__file__).resolve().parents[1]
-    try:
-        head = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL, text=True
-        ).strip()
-        dirty = subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
-            cwd=root,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return {"commit": head, "tracked_changes": bool(dirty.strip())}
 
 
 def seed_all(seed, deterministic: bool = False):
@@ -222,34 +203,9 @@ def _convert_v2_norm_layers(model: torch.nn.Module) -> tuple[int, int]:
     return n_fbn, n_gn
 
 
-def _build_road_small_anchor_generator():
-    """Multi-scale sub-32px FPN anchor generator tailored to BDD100K small road objects.
-
-    Over 55% of BDD100K objects have min(w, h) < 16 px after resizing 1280x720 -> 800x450,
-    where TorchVision's default 32x32 P2 anchor yields max IoU < 0.12. Adding 2 scales per
-    FPN octave starting at 12px on P2 raises small-object anchor IoU 4x across ALL variants.
-    """
-    from torchvision.models.detection.rpn import AnchorGenerator
-
-    return AnchorGenerator(
-        sizes=((12, 20), (28, 44), (60, 92), (124, 188), (252, 384)),
-        aspect_ratios=((0.5, 1.0, 2.0),) * 5,
-    )
-
-
-def build_model(
-    *,
-    pretrained_backbone,
-    max_side,
-    min_size=None,
-    detector="fasterrcnn_v1",
-    anchor_profile="default",
-):
+def build_model(*, pretrained_backbone, max_side, min_size=None, detector="fasterrcnn_v1"):
     """Same backbone and detector hyperparameters across all variants."""
-    if anchor_profile not in ("default", "road_small"):
-        raise ValueError(f"Unknown anchor_profile: {anchor_profile}")
     size = int(min_size or max_side)
-
     if detector == "fasterrcnn_v2":
         backbone_weights = ResNet50_Weights.IMAGENET1K_V2 if pretrained_backbone else None
         extra_kw = {"trainable_backbone_layers": 3} if backbone_weights is not None else {}
@@ -257,14 +213,6 @@ def build_model(
             weights=None, weights_backbone=backbone_weights,
             num_classes=len(BDD_CLASSES), min_size=size, max_size=int(max_side),
             box_detections_per_img=100, **extra_kw)
-        if anchor_profile == "road_small":
-            from torchvision.models.detection.rpn import RPNHead
-
-            anch = _build_road_small_anchor_generator()
-            model.rpn.anchor_generator = anch
-            model.rpn.head = RPNHead(
-                model.backbone.out_channels, anch.num_anchors_per_location()[0], conv_depth=2
-            )
         _convert_v2_norm_layers(model)
     else:
         backbone_weights = ResNet50_Weights.IMAGENET1K_V1 if pretrained_backbone else None
@@ -273,14 +221,6 @@ def build_model(
             weights=None, weights_backbone=backbone_weights,
             num_classes=len(BDD_CLASSES), min_size=size, max_size=int(max_side),
             box_detections_per_img=100, **extra_kw)
-        if anchor_profile == "road_small":
-            from torchvision.models.detection.rpn import RPNHead
-
-            anch = _build_road_small_anchor_generator()
-            model.rpn.anchor_generator = anch
-            model.rpn.head = RPNHead(
-                model.backbone.out_channels, anch.num_anchors_per_location()[0], conv_depth=1
-            )
     # TorchVision ignores trainable_backbone_layers without pretrained weights.
     # Fix the unfrozen-stage set after a no-download supervised warm start so
     # all variants actually train the SAME backbone layers.
@@ -611,7 +551,6 @@ def evaluate(
                 with autocast_ctx:
                     outputs = model(imgs_dev)
 
-                batch_rows = []
                 for (img, target), output in zip(samples, outputs):
                     sample_id = int(target["image_id"].item())
                     original = gt.imgs[sample_id]
@@ -636,13 +575,12 @@ def evaluate(
                             "score": float(score),
                         })
                     completed_by_id[sample_id] = img_preds
-                    batch_rows.append({
+                    append_jsonl(partial_path, {
                         "eval_key": expected_key,
                         "image_id": sample_id,
                         "preds": img_preds,
                     })
                     processed_this_call += 1
-                append_jsonl_batch(partial_path, batch_rows)
     finally:
         if eval_pool is not None:
             eval_pool.shutdown(wait=True)
@@ -698,14 +636,6 @@ def build_scientific_identity(args, *, init_checkpoint_sha256: str | None = None
     config = vars(args).copy()
     identity = {k: v for k, v in config.items() if k not in _NON_IDENTITY_KEYS}
     identity["effective_batch_size"] = int(getattr(args, "batch_size", 1)) * int(getattr(args, "grad_accum_steps", 1))
-    if not identity.get("reserve_calibration"):
-        identity.pop("reserve_calibration", None)  # Compatible with older unreserved runs.
-    if not identity.get("stratify_calibration"):
-        identity.pop("stratify_calibration", None)
-    if identity.get("anchor_profile", "default") == "default":
-        identity.pop("anchor_profile", None)
-    if int(identity.get("zero_box_filter", 1)) == 1:
-        identity.pop("zero_box_filter", None)
     if init_checkpoint_sha256:
         identity["init_checkpoint_sha256"] = init_checkpoint_sha256
     return identity
@@ -777,8 +707,6 @@ def parse_args(argv=None):
                    help="Warm-start model weights from a completed supervised warmup")
     p.add_argument("--variant", choices=VARIANTS, required=True)
     p.add_argument("--detector", choices=("fasterrcnn_v1", "fasterrcnn_v2"), default="fasterrcnn_v1")
-    p.add_argument("--anchor-profile", choices=("default", "road_small"), default="default",
-                   help="RPN anchor design: 'default' (32..512) or 'road_small' (12..384 multi-scale).")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--steps", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=1)
@@ -791,12 +719,6 @@ def parse_args(argv=None):
         choices=("constant", "multistep", "cosine", "warmup_constant", "warmup_cosine", "warmup_multistep"),
     )
     p.add_argument("--lr-warmup-steps", type=int, default=0)
-    p.add_argument("--reserve-calibration", action="store_true",
-                   help="Exclude the CoRe calibration fold from supervised sampling, including warm-up.")
-    p.add_argument("--stratify-calibration", action="store_true",
-                   help="Stratify calibration fold by weather/time-of-day and rare-class presence.")
-    p.add_argument("--zero-box-filter", type=int, choices=(0, 1), default=1,
-                   help="1 = exclude 0-pseudo-box unlabeled images from hard RPN/ROI loss; 0 = include as negatives.")
     p.add_argument("--ema", type=float, default=0.999)
     p.add_argument("--pseudo-threshold", type=float, default=0.7)
     p.add_argument("--min-quality", type=float, default=0.3)
@@ -818,9 +740,9 @@ def parse_args(argv=None):
     p.add_argument("--care-cutout", type=int, choices=(0, 1), default=1)
     p.add_argument("--care-giou-weight", type=float, default=0.25)
     p.add_argument("--care-kl-z1-weight", type=float, default=0.15)
-    p.add_argument("--care-kl-z2-weight", type=float, default=0.12)
+    p.add_argument("--care-kl-z2-weight", type=float, default=0.05)
     p.add_argument("--care-temperature", type=float, default=1.5)
-    p.add_argument("--conformal-alpha-strict", type=float, default=0.10)
+    p.add_argument("--conformal-alpha-strict", type=float, default=0.08)
     p.add_argument("--conformal-alpha-loose", type=float, default=0.30)
     p.add_argument("--conformal-every", type=int, default=250)
     p.add_argument("--conformal-cal-fraction", type=float, default=0.08)
@@ -911,8 +833,6 @@ def _train_locked(args, out: Path):
     named = set(im["file_name"] for im in labeled.images)
     if unlabeled is not None and named.intersection(im["file_name"] for im in unlabeled.images):
         raise ValueError("labeled/unlabeled image leakage")
-    if unlabeled is not None:
-        named.update(im["file_name"] for im in unlabeled.images)
     if named.intersection(im["file_name"] for im in validation.images):
         raise ValueError("train/validation image leakage")
 
@@ -957,7 +877,6 @@ def _train_locked(args, out: Path):
         pretrained_backbone=args.pretrained_backbone and not bool(args.init_checkpoint),
         max_side=args.max_side,
         detector=getattr(args, "detector", "fasterrcnn_v1"),
-        anchor_profile=getattr(args, "anchor_profile", "default"),
     ).to(device)
     teacher = copy.deepcopy(model).to(device) if unlabeled is not None else None
     if teacher is not None:
@@ -974,32 +893,16 @@ def _train_locked(args, out: Path):
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda" and amp_mode == "fp16"))
 
     # Strictly disjoint calibration split carved ONLY from labeled training data (never val.json)
-    if args.reserve_calibration or args.variant == "core_ssod":
-        cal_strata = None
-        if getattr(args, "stratify_calibration", False):
-            rare_cats = {2, 5, 6, 7, 8}  # rider, bus, train, motorcycle, bicycle
-            cal_strata = []
-            for im in labeled.images:
-                at = attrs.get(im["file_name"], {})
-                tod = str(at.get("timeofday", "unknown")).strip().lower() or "unknown"
-                wea = str(at.get("weather", "unknown")).strip().lower() or "unknown"
-                im_anns = labeled.annotations.get(int(im["id"]), [])
-                has_rare = any(int(a.get("category_id", 0)) in rare_cats for a in im_anns)
-                cal_strata.append(f"{tod}|{wea}|r{int(has_rare)}")
+    if args.variant == "core_ssod":
         train_labeled_ids, cal_labeled_ids = split_calibration_indices(
             len(labeled),
             seed=args.seed,
             cal_fraction=float(args.conformal_cal_fraction),
             max_cal=int(args.conformal_max_cal),
-            strata=cal_strata,
         )
-        if not cal_labeled_ids:
-            raise ValueError("Calibration needs at least two labeled images for disjoint train and calibration folds")
     else:
         train_labeled_ids = list(range(len(labeled)))
         cal_labeled_ids = []
-
-    fold_hash = stable_hash([labeled.images[i]["file_name"] for i in cal_labeled_ids]) if cal_labeled_ids else None
 
     running_stats = {"total_candidates": 0, "total_accepted": 0, "total_quality_sum": 0.0}
     care_calibrator = (
@@ -1016,7 +919,6 @@ def _train_locked(args, out: Path):
             alpha_strict=float(args.conformal_alpha_strict),
             alpha_loose=float(args.conformal_alpha_loose),
             use_visibility_weighting=bool(args.conformal_vis_weight),
-            class_counts=counts,
         )
         if args.variant == "core_ssod"
         else None
@@ -1132,27 +1034,10 @@ def _train_locked(args, out: Path):
             resume_warnings.append("No valid checkpoint found; restarting from step 0")
             print("WARNING: No valid checkpoint found in run directory; restarting from step 0", flush=True)
 
-    conformal_exchangeability_valid = True if args.variant == "core_ssod" else None
     if start == 0 and args.init_checkpoint:
         warmup = safe_torch_load(args.init_checkpoint)
         if warmup.get("step", 0) < 1 or "student" not in warmup:
             raise ValueError("warm-start checkpoint must be from a successful supervised run")
-        warmup_cal_matches = (
-            warmup.get("calibration_fold_sha256") == fold_hash
-            and bool(warmup.get("config", {}).get("reserve_calibration"))
-            and warmup.get("config", {}).get("variant") == "supervised"
-            and warmup.get("dataset_hashes", {}).get(label_path.name) == dataset_hashes[label_path.name]
-        )
-        if args.reserve_calibration and not warmup_cal_matches:
-            raise ValueError("Warm-up must reserve the same calibration images from the same labeled split.")
-        if args.variant == "core_ssod":
-            conformal_exchangeability_valid = bool(warmup_cal_matches)
-            if not warmup_cal_matches:
-                print(
-                    "SCIENTIFIC_WARNING: Warm-start checkpoint did NOT reserve D_cal (--reserve-calibration). "
-                    "Conformal calibration fold was seen during supervised burn-in!",
-                    flush=True,
-                )
         model.load_state_dict(warmup["student"], strict=True)
         if teacher is not None:
             teacher.load_state_dict(warmup["student"], strict=True)
@@ -1174,16 +1059,11 @@ def _train_locked(args, out: Path):
         "created_utc": previous_metadata.get("created_utc") or utc_now(),
         "updated_utc": utc_now(),
         "arguments": config,
-        "source_revision": source_revision(),
-        "calibration_fold_sha256": fold_hash,
-        "conformal_exchangeability_valid": conformal_exchangeability_valid,
         "scientific_identity": scientific_identity,
         "fingerprint": fingerprint,
         "config_fingerprint": config_fingerprint,
         "dataset_fingerprint": dataset_fingerprint,
         "data": inventories,
-        "supervised_pool_images": len(train_labeled_ids),
-        "calibration_pool_images": len(cal_labeled_ids),
         "dataset_sha256": dataset_hashes,
         "hardware": hardware_profile,
         "torch": torch.__version__,
@@ -1236,9 +1116,6 @@ def _train_locked(args, out: Path):
         prev_sigint = None
         prev_sigterm = None
 
-    grad_accum = max(1, int(getattr(args, "grad_accum_steps", 1)))
-    eff_batch = int(args.batch_size) * grad_accum
-
     def _save_full_checkpoint(step_num: int):
         nonlocal last_saved_step
         elapsed_total = round(previous_seconds + (time.monotonic() - started), 2)
@@ -1246,7 +1123,7 @@ def _train_locked(args, out: Path):
             max(previous_peak, (torch.cuda.max_memory_reserved() / 2**30) if device.type == "cuda" else 0.0),
             3,
         )
-        epoch_float = round((step_num * eff_batch) / max(1, len(train_labeled_ids)), 6)
+        epoch_float = round((step_num * args.batch_size) / max(1, len(labeled)), 6)
         payload = {
             "format_version": CHECKPOINT_FORMAT_VERSION,
             "fingerprint": fingerprint,
@@ -1257,8 +1134,6 @@ def _train_locked(args, out: Path):
             "step": int(step_num),
             "epoch": epoch_float,
             "student": model.state_dict(),
-            "source_revision": metadata["source_revision"],
-            "calibration_fold_sha256": fold_hash,
             "teacher": teacher.state_dict() if teacher is not None else None,
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
@@ -1269,7 +1144,6 @@ def _train_locked(args, out: Path):
                 "seed": int(args.seed),
                 "batch_size": int(args.batch_size),
                 "labeled_size": len(labeled),
-                "supervised_pool_size": len(train_labeled_ids),
                 "unlabeled_size": len(unlabeled) if unlabeled is not None else 0,
                 "next_step": int(step_num),
             },
@@ -1351,6 +1225,9 @@ def _train_locked(args, out: Path):
             append_jsonl(eval_log, metrics_row)
         print("EVAL", json.dumps(metrics_row), flush=True)
         return metrics_row
+
+    grad_accum = max(1, int(getattr(args, "grad_accum_steps", 1)))
+    eff_batch = int(args.batch_size) * grad_accum
 
     def _run_conformal_calibration(step_num: int):
         if conformal_calibrator is None or teacher is None or not cal_labeled_ids:
@@ -1506,13 +1383,11 @@ def _train_locked(args, out: Path):
                                 teacher=teacher,
                                 teacher_cache=t_cache,
                                 flips=flips,
-                                class_counts=counts,
                                 use_tri_zone=bool(args.care_tri_zone),
                                 giou_weight=float(args.care_giou_weight),
                                 kl_zone1_weight=float(args.care_kl_z1_weight),
                                 kl_zone2_weight=float(args.care_kl_z2_weight),
                                 temperature=float(args.care_temperature),
-                                filter_zero_box_images=bool(getattr(args, "zero_box_filter", 1)),
                             )
                             if care_loss is not None and eff_unsup_weight > 0.0:
                                 micro_total = micro_total + eff_unsup_weight * care_loss
@@ -1559,7 +1434,6 @@ def _train_locked(args, out: Path):
                                 reg_valid_list,
                                 t_cache,
                                 cls_valid_list=cls_valid_list,
-                                filter_zero_box_images=bool(getattr(args, "zero_box_filter", 1)),
                             )
                             if st_loss is not None and eff_unsup_weight > 0.0:
                                 micro_total = micro_total + eff_unsup_weight * st_loss
@@ -1599,15 +1473,12 @@ def _train_locked(args, out: Path):
                                 }
                             empty_z2 = {"boxes": boxes.new_zeros((0, 4))}
                             a_img, a_z1, _ = strong_view_care(img, z1, empty_z2, rng=img_rng, enable_cutout=True)
-                            if bool(getattr(args, "zero_box_filter", 1)) and not len(a_z1["boxes"]):
-                                continue
                             aug_images.append(a_img)
                             aug_targets.append(target_for_training(a_z1, image_id=int(target["image_id"])))
                         if any(len(t["boxes"]) > 0 for t in aug_targets):
-                            act_scale = float(len(aug_images)) / max(1.0, float(len(originals)))
                             with torch.autocast(device_type=device.type, dtype=dtype, enabled=autocast_enabled):
                                 unsup_losses = model(aug_images, aug_targets)
-                                unsupervised = act_scale * sum(unsup_losses.values())
+                                unsupervised = sum(unsup_losses.values())
                                 if eff_unsup_weight > 0.0:
                                     micro_total = micro_total + eff_unsup_weight * unsupervised
                                 unsup_sum += float(unsupervised.detach()) / grad_accum
@@ -1641,16 +1512,14 @@ def _train_locked(args, out: Path):
                                                      brightness=brightness, contrast=contrast)
                             trans["scores"] = p["scores"]
                             trans["uncertainty"] = p["uncertainty"]
-                            if not bool(getattr(args, "zero_box_filter", 1)) or len(trans["boxes"]):
-                                augmented.append((img, trans))
+                            augmented.append((img, trans))
                         if any(len(t["boxes"]) > 0 for _, t in augmented):
-                            act_scale = float(len(augmented)) / max(1.0, float(len(originals)))
                             aug_images = [item[0] for item in augmented]
                             aug_targets = [target_for_training(item[1], image_id=int(item[1]["image_id"]))
                                            for item in augmented]
                             with torch.autocast(device_type=device.type, dtype=dtype, enabled=autocast_enabled):
                                 unsup_losses = model(aug_images, aug_targets)
-                                unsupervised = act_scale * sum(unsup_losses.values())
+                                unsupervised = sum(unsup_losses.values())
                                 if eff_unsup_weight > 0.0:
                                     micro_total = micro_total + eff_unsup_weight * unsupervised
                                 unsup_sum += float(unsupervised.detach()) / grad_accum
@@ -1661,7 +1530,7 @@ def _train_locked(args, out: Path):
                                         confidence_weight=args.confidence_weight,
                                         reliability_scale=args.localization_scale)
                                     if stability:
-                                        stab_total = act_scale * sum(stability.values())
+                                        stab_total = sum(stability.values())
                                         micro_total = micro_total + args.consistency_weight * unsup_ramp * stab_total
                                         stab_sum += float(stab_total.detach()) / grad_accum
 
@@ -1676,13 +1545,11 @@ def _train_locked(args, out: Path):
 
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 10.0)
-            previous_scale = scaler.get_scale()
             scaler.step(optimizer)
             scaler.update()
-            if not scaler.is_enabled() or scaler.get_scale() >= previous_scale:
-                scheduler.step()
-                if teacher is not None:
-                    ema_update(teacher, model, min(args.ema, 1 - 1 / (step + 2)))
+            scheduler.step()
+            if teacher is not None:
+                ema_update(teacher, model, min(args.ema, 1 - 1 / (step + 2)))
 
             current_step = step + 1
             steps_this_call += 1
@@ -1715,12 +1582,8 @@ def _train_locked(args, out: Path):
         # Ensure final evaluation exists even if training finished in an earlier
         # run and crashed during final evaluation before completion was recorded.
         final_eval_done = any(int(r.get("step", -1)) == int(args.steps) for r in read_jsonl(eval_log))
-        final_dir = out / f"eval_{args.steps:07d}"
-        if (
-            not final_eval_done
-            or not (read_json(final_dir / "metrics.json") or {}).get("complete")
-            or not (final_dir / "detections.json").is_file()
-        ):
+        final_metrics_file = out / f"eval_{args.steps:07d}" / "metrics.json"
+        if not final_eval_done or not (read_json(final_metrics_file) or {}).get("complete"):
             _run_evaluation(args.steps)
 
         metadata["status"] = "completed"

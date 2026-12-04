@@ -12,7 +12,6 @@ import argparse
 import contextlib
 import csv
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -66,7 +65,6 @@ def _default_output_for_preset(preset: str) -> Path:
         "pilot": ROOT / "work_dirs" / "pilot_runs",
         "core": ROOT / "work_dirs" / "core_runs",
         "care": ROOT / "work_dirs" / "care_runs",
-        "q1_a100": ROOT / "work_dirs" / "q1_a100_runs",
         "q1_pilot": ROOT / "work_dirs" / "q1_pilot_runs",
         "q1_paper": ROOT / "work_dirs" / "q1_paper_runs",
         "paper": ROOT / "work_dirs" / "paper_runs",
@@ -78,15 +76,15 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Crash-safe resumable SSOD research orchestrator")
     p.add_argument(
         "--preset",
-        choices=("smoke", "pilot", "core", "care", "q1_pilot", "q1_a100", "q1_paper", "paper"),
+        choices=("smoke", "pilot", "core", "care", "q1_pilot", "q1_paper", "paper"),
         default="paper",
     )
     p.add_argument("--include-care", action="store_true",
                    help="Append proposed CaRe-SSOD / CoRe-SSOD variant to legacy presets")
-    p.add_argument("--train-labels", type=Path, default=None)
-    p.add_argument("--val-labels", type=Path, default=None)
-    p.add_argument("--train-images", type=Path, default=None)
-    p.add_argument("--val-images", type=Path, default=None)
+    p.add_argument("--train-labels", type=Path, default=ROOT / "data/bdd100k/raw/labels_train.json")
+    p.add_argument("--val-labels", type=Path, default=ROOT / "data/bdd100k/raw/labels_val.json")
+    p.add_argument("--train-images", type=Path, default=ROOT / "data/bdd100k/images/train")
+    p.add_argument("--val-images", type=Path, default=ROOT / "data/bdd100k/images/val")
     p.add_argument("--output", type=Path, default=None)
     p.add_argument("--warmup-steps", type=int, default=None)
     p.add_argument("--train-steps", type=int, default=None)
@@ -94,16 +92,6 @@ def parse_args(argv=None):
     p.add_argument("--batch-size", type=int, default=None)
     p.add_argument("--grad-accum-steps", type=int, default=None)
     p.add_argument("--detector", choices=("fasterrcnn_v1", "fasterrcnn_v2"), default=None)
-    p.add_argument("--anchor-profile", choices=("default", "road_small"), default=None,
-                   help="RPN anchor design (default: 'road_small' for Q1 presets, 'default' for legacy presets).")
-    p.add_argument("--reserve-calibration", action=argparse.BooleanOptionalAction, default=None,
-                   help="Override calibration-fold reservation policy (default: True when core_ssod is in suite).")
-    p.add_argument("--stratify-calibration", action=argparse.BooleanOptionalAction, default=None,
-                   help="Stratify calibration fold by weather/time-of-day and rare-class presence (default: True for Q1).")
-    p.add_argument("--zero-box-filter", type=int, choices=(0, 1), default=None,
-                   help="Override zero-pseudo-box image filtering (1=exclude from hard RPN/ROI, 0=legacy).")
-    p.add_argument("--eval-max-images", type=int, default=None,
-                   help="Optional validation subset size override (0 = full validation set).")
     p.add_argument("--lr", type=float, default=None)
     p.add_argument(
         "--lr-schedule",
@@ -143,22 +131,7 @@ def parse_args(argv=None):
                    help="Mirror progress to docs/PROJECT_PROGRESS.md and work_dirs/ (auto when inside work_dirs/)")
     p.add_argument("--run-limit", type=int, default=0,
                    help="debugging: only execute first N primary jobs, not a full paper result")
-    p.add_argument("--dataset-from-plan", type=Path,
-                   help="Reuse only the four BDD input paths from a previous suite experiment_plan.json.")
     args = p.parse_args(argv)
-    if args.dataset_from_plan:
-        try:
-            previous = json.loads(args.dataset_from_plan.read_text(encoding="utf8"))
-            prepare = next(job["command"] for job in previous["jobs"] if job["type"] == "prepare")
-            train_cmd = next((job["command"] for job in previous["jobs"] if job["type"] == "train"), [])
-            for key in ("train_labels", "val_labels", "train_images", "val_images"):
-                flag = "--" + key.replace("_", "-")
-                src_cmd = prepare if flag in prepare else train_cmd
-                value = Path(src_cmd[src_cmd.index(flag) + 1])
-                if getattr(args, key) is None:
-                    setattr(args, key, value)
-        except (OSError, ValueError, StopIteration, IndexError, TypeError, KeyError) as exc:
-            p.error(f"Cannot read BDD input paths from {args.dataset_from_plan}: {exc}")
 
     if args.resume_last:
         saved = _load_last_suite_descriptor()
@@ -168,12 +141,12 @@ def parse_args(argv=None):
                 args.output = Path(saved["output"])
             saved_args = saved.get("args") or {}
             for key in ("train_labels", "val_labels", "train_images", "val_images"):
-                if getattr(args, key) is None and saved_args.get(key):
+                if saved_args.get(key):
                     setattr(args, key, Path(saved_args[key]))
             for key in (
-                "device", "amp", "batch_size", "grad_accum_steps", "detector", "anchor_profile",
-                "stratify_calibration", "lr", "lr_schedule", "lr_warmup_steps", "ema",
-                "unsup_warmup_steps", "warmup_steps", "train_steps", "max_side", "save_every",
+                "device", "amp", "batch_size", "grad_accum_steps", "detector",
+                "lr", "lr_schedule", "lr_warmup_steps", "ema", "unsup_warmup_steps",
+                "warmup_steps", "train_steps", "max_side", "save_every",
             ):
                 if saved_args.get(key) is not None and getattr(args, key) in (None, "auto"):
                     setattr(args, key, saved_args[key])
@@ -181,35 +154,24 @@ def parse_args(argv=None):
                 args.sync_dir = Path(saved_args["sync_dir"])
         args.resume = True
 
-    data_root = ROOT / "data/bdd100k"
-    args.train_labels = args.train_labels or data_root / "raw/labels_train.json"
-    args.val_labels = args.val_labels or data_root / "raw/labels_val.json"
-    args.train_images = args.train_images or data_root / "images/train"
-    args.val_images = args.val_images or data_root / "images/val"
-
-    # Apply preset-aware defaults (safe on Kaggle T4 16GB and portable to RTX 5090 / L40s / A100)
-    is_q1 = args.preset in ("q1_pilot", "q1_a100", "q1_paper")
+    # Apply preset-aware defaults (safe on Kaggle T4 16GB and portable to RTX 5090 / L40s)
+    is_q1 = args.preset in ("q1_pilot", "q1_paper")
     if args.batch_size is None:
         args.batch_size = 2 if is_q1 else 1
     if args.grad_accum_steps is None:
         args.grad_accum_steps = 4 if is_q1 else 1  # effective batch = 8 for q1 presets!
     if args.detector is None:
         args.detector = "fasterrcnn_v2" if is_q1 else "fasterrcnn_v1"
-    if args.anchor_profile is None:
-        args.anchor_profile = "road_small" if is_q1 else "default"
-    if args.stratify_calibration is None:
-        args.stratify_calibration = bool(is_q1)
     if args.lr is None:
-        eff_bs = max(1, int(args.batch_size) * int(args.grad_accum_steps))
-        args.lr = round(0.01 * math.sqrt(eff_bs / 8.0), 4) if is_q1 else 0.003
+        args.lr = 0.01 if is_q1 else 0.003
     if args.lr_schedule is None:
         args.lr_schedule = "warmup_cosine" if is_q1 else "constant"
     if args.lr_warmup_steps is None:
-        args.lr_warmup_steps = 500 if args.preset == "q1_paper" else (250 if is_q1 else 0)
+        args.lr_warmup_steps = 500 if args.preset == "q1_paper" else (250 if args.preset == "q1_pilot" else 0)
     if args.ema is None:
-        args.ema = 0.9985 if args.preset == "q1_paper" else (0.996 if is_q1 else 0.999)
+        args.ema = 0.9985 if args.preset == "q1_paper" else (0.996 if args.preset == "q1_pilot" else 0.999)
     if args.unsup_warmup_steps is None:
-        args.unsup_warmup_steps = 1000 if args.preset == "q1_paper" else (300 if is_q1 else 0)
+        args.unsup_warmup_steps = 1000 if args.preset == "q1_paper" else (300 if args.preset == "q1_pilot" else 0)
 
     if args.output is None:
         args.output = _default_output_for_preset(args.preset)
@@ -285,7 +247,7 @@ def experiment_plan(preset, train_steps=None, warmup_steps=None, max_side=None):
             ("care_ssod", 0.7, "care_no_cutout", {"care_cutout": 0}),
         ]
         return specs, selected, warmup_steps or 1000, train_steps or 3000, max_side or 512
-    if preset in ("q1_pilot", "q1_a100"):
+    if preset == "q1_pilot":
         specs = ((0.10, 42),)
         selected = [
             ("supervised", 0.7, "supervised", {}),
@@ -332,7 +294,7 @@ def _default_save_every(preset: str, override: int | None) -> int:
         return max(1, int(override))
     if preset in ("paper", "q1_paper"):
         return 250
-    if preset in ("core", "care", "q1_pilot", "q1_a100"):
+    if preset in ("core", "care", "q1_pilot"):
         return 200
     return 10
 
@@ -354,11 +316,11 @@ def generate_jobs(args):
         if args.preset in ("smoke", "pilot")
         else (
             str(max(1, train_steps // 2))
-            if args.preset in ("q1_pilot", "q1_a100")
+            if args.preset == "q1_pilot"
             else ("3000" if args.preset == "q1_paper" else "2000")
         )
     )
-    is_q1 = args.preset in ("q1_pilot", "q1_a100", "q1_paper")
+    is_q1 = args.preset in ("q1_pilot", "q1_paper")
     ema_val = float(getattr(args, "ema", 0.999))
     unsup_wu_val = int(getattr(args, "unsup_warmup_steps", 0))
     lr_sched_train = str(getattr(args, "lr_schedule", "constant"))
@@ -366,14 +328,10 @@ def generate_jobs(args):
     # Warmup burn-in ends at peak LR (warmup_constant) instead of decaying LR to 0 before SSOD starts!
     warmup_sched = "warmup_constant" if (is_q1 and lr_sched_train != "constant") else lr_sched_train
     warmup_lr_wu = (
-        min(200 if args.preset in ("q1_pilot", "q1_a100") else 300, max(1, warmup_steps // 4))
+        min(200 if args.preset == "q1_pilot" else 300, max(1, warmup_steps // 4))
         if is_q1
         else lr_wu_train
     )
-    if getattr(args, "reserve_calibration", None) is None:
-        reserve_calibration = any(variant == "core_ssod" for variant, *_ in variants)
-    else:
-        reserve_calibration = bool(args.reserve_calibration)
     jobs = []
     for fraction, seed in specs:
         frac_tag = f"{round(100 * fraction):02d}pct"
@@ -393,20 +351,8 @@ def generate_jobs(args):
             "--save-every", str(save_every),
             "--amp", amp_arg,
         ]
-        if getattr(args, "anchor_profile", "default") != "default":
-            common += ["--anchor-profile", str(args.anchor_profile)]
-        if reserve_calibration:
-            common.append("--reserve-calibration")
-            if getattr(args, "stratify_calibration", False):
-                common.append("--stratify-calibration")
-        if getattr(args, "zero_box_filter", None) is not None:
-            common += ["--zero-box-filter", str(int(args.zero_box_filter))]
-        eval_max_override = getattr(args, "eval_max_images", None)
         if args.preset == "smoke":
-            common += ["--no-pretrained-backbone", "--eval-max-images", str(eval_max_override if eval_max_override is not None else 4)]
-        elif eval_max_override is not None:
-            if int(eval_max_override) > 0:
-                common += ["--eval-max-images", str(int(eval_max_override))]
+            common += ["--no-pretrained-backbone", "--eval-max-images", "4"]
         elif args.preset == "pilot":
             common += ["--eval-max-images", "50"]
         elif args.preset == "q1_pilot":
@@ -434,10 +380,6 @@ def generate_jobs(args):
             "--fraction", str(fraction),
             "--seed", str(seed),
         ]
-        if args.train_images:
-            prepare_cmd += ["--train-images", str(args.train_images)]
-        if args.val_images:
-            prepare_cmd += ["--val-images", str(args.val_images)]
         jobs.append({
             "name": f"{frac_tag}_s{seed}/prepare",
             "type": "prepare",
@@ -491,7 +433,7 @@ def generate_jobs(args):
             output = root / tag
             eff_kw = dict(kw)
             if variant == "core_ssod" and is_q1 and "conformal_every" not in eff_kw:
-                eff_kw["conformal_every"] = 300 if args.preset in ("q1_pilot", "q1_a100") else 500
+                eff_kw["conformal_every"] = 300 if args.preset == "q1_pilot" else 500
             run_cmd = [
                 sys.executable, "-m", "ssod_research.native_training",
                 "--variant", variant,
@@ -652,7 +594,6 @@ def build_pipeline_dag(args, jobs: list[dict] | None = None) -> PipelineDAG:
             "ema": float(job.get("ema", getattr(args, "ema", 0.999))),
             "unsup_warmup_steps": int(job.get("unsup_warmup_steps", getattr(args, "unsup_warmup_steps", 0))),
             "steps": int(job["steps"]),
-            "reserve_calibration": "--reserve-calibration" in job["command"],
             "pretrained_backbone": args.preset != "smoke",
             "kwargs": job.get("kwargs", {}),
         }
@@ -703,7 +644,7 @@ def build_pipeline_dag(args, jobs: list[dict] | None = None) -> PipelineDAG:
         order += 1
 
         # Per-class and condition-stratified evaluation stage for core & paper
-        if args.preset in ("core", "care", "q1_a100", "q1_paper", "paper"):
+        if args.preset in ("core", "care", "q1_paper", "paper"):
             an_name = f"{job['name']}/analysis"
             an_id = make_experiment_id(args.preset, an_name)
             analysis_ids.append(an_id)
@@ -818,8 +759,6 @@ def job_complete(job):
         split_dir = Path(job["output"]).parent
         train_labels = Path(_flag(job["command"], "train_labels"))
         val_labels = Path(_flag(job["command"], "val_labels"))
-        train_images_flag = _flag(job["command"], "train_images")
-        val_images_flag = _flag(job["command"], "val_images")
         fraction = float(_flag(job["command"], "fraction"))
         seed = int(_flag(job["command"], "seed"))
         ok, reason, manifest = verify_split_output(
@@ -828,8 +767,6 @@ def job_complete(job):
             val_labels=val_labels,
             fraction=fraction,
             seed=seed,
-            train_images=Path(train_images_flag) if train_images_flag else None,
-            val_images=Path(val_images_flag) if val_images_flag else None,
         )
         if not ok and manifest is not None and ("mismatch" in reason or "source labels changed" in reason):
             raise RuntimeError(f"Split mismatch for {split_dir}: {reason}")
@@ -844,23 +781,11 @@ def job_complete(job):
     if not status:
         return False
     saved = status.get("arguments", {})
-    if bool(saved.get("reserve_calibration")) != ("--reserve-calibration" in job["command"]):
-        raise RuntimeError(f"Calibration split policy changed for {out}. Use a new output path.")
-    if bool(saved.get("stratify_calibration")) != ("--stratify-calibration" in job["command"]):
-        raise RuntimeError(f"Calibration stratification policy changed for {out}. Use a new output path.")
-    planned_eval_max = int(_flag(job["command"], "eval_max_images") or 0)
-    saved_eval_max = int(saved.get("eval_max_images") or 0)
-    if planned_eval_max != saved_eval_max:
-        raise RuntimeError(
-            f"Validation subset policy changed for {out}: eval_max_images "
-            f"{saved_eval_max} versus {planned_eval_max}. Use a new output path."
-        )
     # Check only scientific hyperparameters (NOT machine-local paths or micro-batch split
     # so Kaggle 2x4 -> RTX 5090 4x2 transfers resume cleanly!).
     for flag in (
-        "variant", "detector", "anchor_profile", "seed", "max_side", "pseudo_threshold",
-        "lr", "lr_schedule", "lr_warmup_steps", "ema", "unsup_warmup_steps",
-        "zero_box_filter",
+        "variant", "detector", "seed", "max_side", "pseudo_threshold",
+        "lr_schedule", "ema", "unsup_warmup_steps",
         "box_weight", "class_weight", "confidence_weight",
         "localization_scale", "localization_enabled", "adaptive_strength",
         "condition_offset", "consistency_weight",
@@ -881,28 +806,6 @@ def job_complete(job):
         if saved_eff != planned_eff:
             raise RuntimeError(
                 f"Effective batch size changed for {out}: {saved_eff} vs {planned_eff}. Use a new output path."
-            )
-    # Cryptographically verify split annotation hashes & upstream warmup checkpoint hash!
-    saved_ds_hashes = status.get("dataset_sha256") or {}
-    split_ann_dir = Path(job["split_dir"]) / "annotations"
-    for ann_name in ("labeled.json", "val.json", "unlabeled.json"):
-        if ann_name in saved_ds_hashes:
-            ann_path = split_ann_dir / ann_name
-            if not ann_path.is_file():
-                return False
-            if sha256_file(ann_path) != saved_ds_hashes[ann_name]:
-                raise RuntimeError(
-                    f"Split annotation {ann_name} changed on disk after {out} was trained. Use a new output path."
-                )
-    planned_init = _flag(job["command"], "init_checkpoint")
-    if planned_init is not None:
-        init_path = Path(planned_init)
-        saved_init_sha = (status.get("scientific_identity") or {}).get("init_checkpoint_sha256")
-        if not init_path.is_file():
-            return False
-        if saved_init_sha and sha256_file(init_path) != saved_init_sha:
-            raise RuntimeError(
-                f"Upstream warm-start checkpoint {init_path} changed after {out} was trained. Use a new output path."
             )
     if status.get("status") != "completed":
         return False
@@ -926,7 +829,7 @@ def _eval_complete(job) -> bool:
     has_row = any(int(r.get("step", -1)) == steps for r in rows)
     if not det.is_file() or not has_row:
         return False
-    if not met or met.get("complete") is not True:
+    if met is not None and met.get("complete") is not True:
         return False
     return True
 
@@ -1004,7 +907,7 @@ def summarize(root):
 
 
 def analyze_final(job, args):
-    if job["type"] == "train" and args.preset in ("core", "care", "q1_a100", "q1_paper", "paper"):
+    if job["type"] == "train" and args.preset in ("core", "care", "q1_paper", "paper"):
         final_predictions = Path(job["output"]) / f"eval_{job['steps']:07d}" / "detections.json"
         if not final_predictions.is_file():
             raise RuntimeError(f"Missing final COCO detections: {final_predictions}")
@@ -1147,7 +1050,6 @@ def _sync_disk_state_to_registry(args, dag: PipelineDAG, registry: ExperimentReg
                 continue
             if done:
                 if rec["status"] != "COMPLETED":
-                    eff_map = dag.effective_fingerprints()
                     registry.mark_completed(
                         node.experiment_id,
                         last_completed_step=int(job["steps"]),
@@ -1157,7 +1059,6 @@ def _sync_disk_state_to_registry(args, dag: PipelineDAG, registry: ExperimentReg
                         config_fingerprint=node.config_fingerprint,
                         dataset_fingerprint=node.dataset_fingerprint,
                         split_fingerprint=node.split_fingerprint,
-                        upstream_fingerprint=dag.upstream_fingerprint(node.experiment_id, eff_map),
                         resume_mode=manifest.get("resume_mode") or "exact",
                     )
             else:
@@ -1356,7 +1257,7 @@ def _run_reports_and_plots(args, registry: ExperimentRegistry, dag: PipelineDAG,
             runtime_delta_sec=time.monotonic() - t0,
         )
 
-    if args.preset in ("core", "care", "q1_pilot", "q1_a100", "q1_paper", "paper"):
+    if args.preset in ("core", "care", "q1_pilot", "q1_paper", "paper"):
         t1 = time.monotonic()
         from plot_results import render
         fig_dir = render(args.output)
@@ -1557,37 +1458,14 @@ def main(argv=None):
             eval_id = make_experiment_id(args.preset, f"{job['name']}/eval")
             an_id = make_experiment_id(args.preset, f"{job['name']}/analysis")
 
-            # Check whether primary job is already cryptographically verified COMPLETED
+            # Check whether primary job is already verified COMPLETED
             already_complete = False
             if args.resume:
                 rec = registry.get_stage(stage_id)
-                if job_complete(job):
+                if rec and rec["status"] == "COMPLETED" and job_complete(job):
                     already_complete = True
-                    if rec and rec["status"] != "COMPLETED":
-                        eff_now = dag.effective_fingerprints()
-                        if job["type"] == "prepare":
-                            sm = read_json(Path(job["output"]), {}) or {}
-                            registry.mark_completed(
-                                stage_id,
-                                artifacts={"split_manifest": job["output"]},
-                                split_fingerprint=sm.get("split_fingerprint"),
-                            )
-                            dag = build_pipeline_dag(args, jobs)
-                        else:
-                            out_dir = Path(job["output"])
-                            mf = read_json(out_dir / "manifest.json", {}) or {}
-                            registry.mark_completed(
-                                stage_id,
-                                last_completed_step=int(job["steps"]),
-                                checkpoint_path=mf.get("last_checkpoint") or str(out_dir / "last.pth"),
-                                checkpoint_sha256=mf.get("last_checkpoint_sha256"),
-                                accumulated_runtime_sec=float(mf.get("elapsed_seconds") or 0.0),
-                                config_fingerprint=dag.nodes[stage_id].config_fingerprint,
-                                dataset_fingerprint=dag.nodes[stage_id].dataset_fingerprint,
-                                split_fingerprint=dag.nodes[stage_id].split_fingerprint,
-                                upstream_fingerprint=dag.upstream_fingerprint(stage_id, eff_now),
-                                resume_mode=mf.get("resume_mode") or "exact",
-                            )
+                elif job_complete(job):
+                    already_complete = True
 
             if already_complete:
                 print(f"[{i + 1}/{len(jobs)}] SKIP already complete: {job['name']}", flush=True)
@@ -1675,36 +1553,9 @@ def main(argv=None):
                     split_fingerprint=manifest.get("split_fingerprint"),
                     runtime_delta_sec=time.monotonic() - t_job,
                 )
-                # Refresh DAG so downstream stages record the exact post-prepare split_fingerprint
-                # (eliminates false split_fingerprint / upstream_fingerprint invalidations on restart!).
-                dag = build_pipeline_dag(args, jobs)
-                eff_post_prep = dag.effective_fingerprints()
-                for ds_node in dag.topological_order():
-                    ds_rec = registry.get_stage(ds_node.experiment_id)
-                    if ds_rec and ds_rec["status"] == "PENDING":
-                        registry.upsert_stage(
-                            experiment_id=ds_node.experiment_id,
-                            suite_preset=ds_node.suite_preset,
-                            stage_name=ds_node.stage_name,
-                            stage_type=ds_node.stage_type,
-                            stage_order=ds_node.order,
-                            dependencies=ds_node.dependencies,
-                            config=ds_node.config,
-                            config_fingerprint=ds_node.config_fingerprint,
-                            dataset_fingerprint=ds_node.dataset_fingerprint,
-                            split_fingerprint=ds_node.split_fingerprint,
-                            upstream_fingerprint=dag.upstream_fingerprint(ds_node.experiment_id, eff_post_prep),
-                            model_variant=ds_node.model_variant,
-                            seed=ds_node.seed,
-                            label_fraction=ds_node.label_fraction,
-                            threshold=ds_node.threshold,
-                            target_steps=ds_node.target_steps,
-                            output_dir=ds_node.output_dir,
-                        )
             else:
                 out_dir = Path(job["output"])
                 manifest = read_json(out_dir / "manifest.json", {}) or {}
-                eff_done = dag.effective_fingerprints()
                 registry.mark_completed(
                     stage_id,
                     last_completed_step=int(job["steps"]),
@@ -1714,7 +1565,6 @@ def main(argv=None):
                     config_fingerprint=dag.nodes[stage_id].config_fingerprint,
                     dataset_fingerprint=dag.nodes[stage_id].dataset_fingerprint,
                     split_fingerprint=dag.nodes[stage_id].split_fingerprint,
-                    upstream_fingerprint=dag.upstream_fingerprint(stage_id, eff_done),
                     resume_mode=manifest.get("resume_mode") or "fresh",
                 )
                 if eval_id in dag.nodes:

@@ -1,0 +1,47 @@
+[
+  {
+    "fraction_pct": 10,
+    "method": "consistent_teacher",
+    "seed": 123,
+    "final_AP_pct": 19.029224025276697,
+    "path": "10pct_s123/consistent_teacher/last.pth",
+    "available": true,
+    "selection": "highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+  },
+  {
+    "fraction_pct": 10,
+    "method": "core_ssod",
+    "seed": 123,
+    "final_AP_pct": 19.43896127634183,
+    "path": "10pct_s123/core_ssod/last.pth",
+    "available": true,
+    "selection": "highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+  },
+  {
+    "fraction_pct": 10,
+    "method": "mean_teacher",
+    "seed": 123,
+    "final_AP_pct": 18.402166741164823,
+    "path": "10pct_s123/mean_teacher/last.pth",
+    "available": true,
+    "selection": "highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+  },
+  {
+    "fraction_pct": 10,
+    "method": "soft_teacher",
+    "seed": 123,
+    "final_AP_pct": 18.10879038454088,
+    "path": "10pct_s123/soft_teacher/last.pth",
+    "available": true,
+    "selection": "highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+  },
+  {
+    "fraction_pct": 10,
+    "method": "supervised",
+    "seed": 123,
+    "final_AP_pct": 16.985532185231346,
+    "path": "10pct_s123/supervised/last.pth",
+    "available": true,
+    "selection": "highest measured final AP among completed seeds; last.pth, not best intermediate checkpoint"
+  }
+]

@@ -30,7 +30,6 @@ def main(argv=None):
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--max-side", type=int, default=800)
-    p.add_argument("--weights", choices=("auto", "student", "teacher"), default="auto")
     p.add_argument("--max-images", type=int, default=0)
     p.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     args = p.parse_args(argv)
@@ -40,25 +39,15 @@ def main(argv=None):
         else "cpu" if args.device == "auto" else args.device
     )
     state = safe_torch_load(args.checkpoint)
-    cfg = state.get("config") or {}
-    detector_type = cfg.get("detector", "fasterrcnn_v1")
-    anchor_profile = cfg.get("anchor_profile", "default")
-    model = build_model(
-        pretrained_backbone=False,
-        max_side=args.max_side,
-        detector=detector_type,
-        anchor_profile=anchor_profile,
-    ).to(device)
-    selected = args.weights
-    if selected == "auto":
-        selected = "teacher" if state.get("teacher") is not None else "student"
-    weights = state.get(selected)
+    detector_type = (state.get("config") or {}).get("detector", "fasterrcnn_v1")
+    model = build_model(pretrained_backbone=False, max_side=args.max_side, detector=detector_type).to(device)
+    weights = state.get("teacher") or state.get("student")
     if weights is None:
-        raise ValueError(f"Checkpoint contains no {selected} weights")
+        raise ValueError("Checkpoint contains neither teacher nor student weights")
     model.load_state_dict(weights, strict=True)
 
     dataset = RoadCocoDataset(args.coco_ann, args.images, max_side=args.max_side)
-    eval_fp = f"{sha256_file(args.checkpoint)}:{args.max_side}:{args.max_images}:{selected}"
+    eval_fp = f"{sha256_file(args.checkpoint)}:{args.max_side}:{args.max_images}"
     metrics = evaluate(
         model,
         dataset,
@@ -70,9 +59,7 @@ def main(argv=None):
     )
     report = {
         "checkpoint": str(args.checkpoint),
-        "weights": selected,
         "detector": detector_type,
-        "anchor_profile": anchor_profile,
         "dataset": str(args.coco_ann),
         "max_side": int(args.max_side),
         "metrics": metrics,

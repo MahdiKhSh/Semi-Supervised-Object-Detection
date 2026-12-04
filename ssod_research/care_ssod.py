@@ -359,31 +359,6 @@ def _teacher_detect_with_probs(teacher, images: list[torch.Tensor]):
 
 
 @torch.no_grad()
-def _photometric_restore_for_probe(image: torch.Tensor, vis: dict[str, float | str]) -> torch.Tensor:
-    """Label-free adaptive shadow/contrast restoration for degraded probing views.
-
-    Operates strictly on raw RGB statistics already computed by
-    ``estimate_visibility_degradation`` (zero external weather/time metadata).
-    Leaves clear daytime images untouched while lifting shadow detail on dark/night
-    scenes (without clipping bright traffic lights) and stretching washed-out fog/haze.
-    """
-    deg = float(vis.get("degradation", 0.0))
-    if deg < 0.20:
-        return image
-    out = image.detach().float().clamp(0.0, 1.0)
-    darkness = float(vis.get("darkness", 0.0))
-    if darkness > 0.05:
-        gamma = max(0.58, 1.0 - 0.42 * darkness)
-        out = out.clamp(min=1e-4).pow(gamma)
-    contrast_deficit = max(float(vis.get("low_contrast", 0.0)), float(vis.get("haze", 0.0)))
-    if contrast_deficit > 0.05:
-        c_gain = 1.0 + 0.28 * contrast_deficit
-        mean_rgb = out.mean(dim=(-2, -1), keepdim=True)
-        out = mean_rgb + c_gain * (out - mean_rgb)
-    return out.clamp(0.0, 1.0).to(dtype=image.dtype)
-
-
-@torch.no_grad()
 def teacher_bidirectional_probe(
     teacher,
     images: list[torch.Tensor],
@@ -393,26 +368,21 @@ def teacher_bidirectional_probe(
     nwd_constant: float = 12.8,
     loc_alpha: float = 0.35,
     cls_alpha: float = 0.20,
-    enable_photometric_probe: bool = True,
 ) -> tuple[list[dict[str, torch.Tensor]], dict[str, Any]]:
-    """Direct Bidirectional Cross-View Teacher Probing with Photometric Dual-Discovery.
+    """Direct Bidirectional Cross-View Teacher Probing with Weighted Box Fusion.
 
     1. Runs full teacher detection on original weak view -> FPN F1 and boxes b1.
-    2. Computes label-free photometric degradation d(x); on degraded scenes, applies
-       adaptive gamma/contrast restoration to the horizontally flipped view before
-       computing teacher FPN F2, and runs lightweight RPN+RoI discovery on F2 for
-       degraded images (d(x) >= 0.28) to recover shadow/glare objects missed on F1.
+    2. Runs ONLY teacher backbone on horizontally flipped view -> FPN F2
+       (eliminates redundant second RPN + NMS and O(N^2) greedy matching!).
     3. Probes F1 at b1 and F2 at flip(b1) via RoIAlign + box_head + box_predictor
-       to obtain paired cross-view probabilities (p1, p2) and refined boxes.
-    4. Computes weighted consensus box fusion b_bar, visibility-adaptive score s_bar,
+       to obtain paired cross-view probabilities (p1, p2) and refined box b2.
+    4. Computes weighted consensus box fusion b_bar, bidirectional score s_bar,
        vectorized O(N) NWD+IoU localization uncertainty u_loc, JS divergence u_cls,
        and calibrated reliability q = s_bar * exp(-loc_alpha*u_loc - cls_alpha*u_cls).
-    5. Returns cached F1 features and per-image visibility dicts for zero-cost reuse.
+    5. Returns cached F1 features for zero-cost ROI soft-negative background weighting.
     """
     teacher.eval()
     orig_sizes = [(int(im.shape[-2]), int(im.shape[-1])) for im in images]
-    vis_list = [estimate_visibility_degradation(im) for im in images]
-
     t1, _ = teacher.transform(images, None)
     f1 = teacher.backbone(t1.tensors)
     if isinstance(f1, torch.Tensor):
@@ -421,76 +391,12 @@ def teacher_bidirectional_probe(
     dets1, _ = teacher.roi_heads(f1, props1, t1.image_sizes, None)
     dets1 = teacher.transform.postprocess(dets1, t1.image_sizes, orig_sizes)
 
-    # Flipped view (+ zero-metadata photometric shadow/contrast lift on degraded scenes)
-    flipped_imgs = [
-        torch.flip(_photometric_restore_for_probe(im, vis) if enable_photometric_probe else im, dims=(-1,))
-        for im, vis in zip(images, vis_list)
-    ]
+    # Flipped view: backbone ONLY (no second RPN, no second NMS)
+    flipped_imgs = [torch.flip(im, dims=(-1,)) for im in images]
     t2, _ = teacher.transform(flipped_imgs, None)
     f2 = teacher.backbone(t2.tensors)
     if isinstance(f2, torch.Tensor):
         f2 = {"0": f2}
-
-    # Dual-discovery on degraded scenes (d(x) >= 0.28): reuse already-computed F2 to recover
-    # shadow/glare/haze objects missed by raw dark View 1 without an extra backbone pass!
-    from_view2_flags: list[torch.Tensor] = [
-        torch.zeros((len(d["boxes"]),), dtype=torch.bool, device=d["boxes"].device) for d in dets1
-    ]
-    deg_indices = (
-        [i for i, v in enumerate(vis_list) if float(v["degradation"]) >= 0.28]
-        if enable_photometric_probe
-        else []
-    )
-    if deg_indices:
-        from torchvision.models.detection.image_list import ImageList
-
-        sub_t2 = ImageList(
-            t2.tensors[deg_indices],
-            [t2.image_sizes[i] for i in deg_indices],
-        )
-        sub_f2 = {k: v[deg_indices] for k, v in f2.items()}
-        sub_props2, _ = teacher.rpn(sub_t2, sub_f2, None)
-        sub_dets2, _ = teacher.roi_heads(sub_f2, sub_props2, sub_t2.image_sizes, None)
-        sub_orig = [orig_sizes[i] for i in deg_indices]
-        sub_dets2 = teacher.transform.postprocess(sub_dets2, sub_t2.image_sizes, sub_orig)
-
-        for local_idx, img_idx in enumerate(deg_indices):
-            d2_item = sub_dets2[local_idx]
-            keep_score = d2_item["scores"] >= 0.30
-            if not bool(keep_score.any()):
-                continue
-            oh, ow = orig_sizes[img_idx]
-            cand_b2 = _flip_boxes_x(d2_item["boxes"][keep_score].float(), ow)
-            cand_l2 = d2_item["labels"][keep_score].long()
-            cand_s2 = d2_item["scores"][keep_score].float()
-
-            base_b1 = dets1[img_idx]["boxes"].float()
-            base_l1 = dets1[img_idx]["labels"].long()
-            if len(base_b1) > 0:
-                ious = box_iou(cand_b2, base_b1)
-                same_cls = cand_l2[:, None] == base_l1[None, :]
-                same_cls_iou = torch.where(same_cls, ious, torch.zeros_like(ious)).max(dim=1).values
-                any_cls_iou = ious.max(dim=1).values
-                novel_mask = (same_cls_iou < 0.50) & (any_cls_iou < 0.65)
-            else:
-                novel_mask = torch.ones((len(cand_b2),), dtype=torch.bool, device=cand_b2.device)
-
-            if bool(novel_mask.any()):
-                nb = cand_b2[novel_mask][:25]
-                nl = cand_l2[novel_mask][:25]
-                ns = cand_s2[novel_mask][:25]
-                dets1[img_idx] = {
-                    "boxes": torch.cat([base_b1, nb], dim=0),
-                    "labels": torch.cat([base_l1, nl], dim=0),
-                    "scores": torch.cat([dets1[img_idx]["scores"].float(), ns], dim=0),
-                }
-                from_view2_flags[img_idx] = torch.cat(
-                    [
-                        from_view2_flags[img_idx],
-                        torch.ones((len(nb),), dtype=torch.bool, device=nb.device),
-                    ],
-                    dim=0,
-                )
 
     boxes_t1: list[torch.Tensor] = []
     boxes_t2: list[torch.Tensor] = []
@@ -516,9 +422,8 @@ def teacher_bidirectional_probe(
     if sum(counts) > 0:
         rf1 = teacher.roi_heads.box_roi_pool(f1, boxes_t1, t1.image_sizes)
         rf1 = teacher.roi_heads.box_head(rf1)
-        logits1, reg1 = teacher.roi_heads.box_predictor(rf1)
+        logits1, _ = teacher.roi_heads.box_predictor(rf1)
         probs1_all = F.softmax(logits1.float(), dim=-1)
-        dec1_all = teacher.roi_heads.box_coder.decode(reg1.float(), boxes_t1)
 
         rf2 = teacher.roi_heads.box_roi_pool(f2, boxes_t2, t2.image_sizes)
         rf2 = teacher.roi_heads.box_head(rf2)
@@ -527,50 +432,30 @@ def teacher_bidirectional_probe(
         dec2_all = teacher.roi_heads.box_coder.decode(reg2.float(), boxes_t2)
 
         split_p1 = list(probs1_all.split(counts, dim=0))
-        split_d1 = list(dec1_all.split(counts, dim=0))
         split_p2 = list(probs2_all.split(counts, dim=0))
         split_d2 = list(dec2_all.split(counts, dim=0))
     else:
         split_p1 = [d["boxes"].new_zeros((0, num_cls)) for d in dets1]
-        split_d1 = [d["boxes"].new_zeros((0, num_cls, 4)) for d in dets1]
         split_p2 = [d["boxes"].new_zeros((0, num_cls)) for d in dets1]
         split_d2 = [d["boxes"].new_zeros((0, num_cls, 4)) for d in dets1]
 
     probed: list[dict[str, torch.Tensor]] = []
-    for det, from_v2, vis, p1, d1, p2, d2, (oh, ow), (th1, tw1), (th2, tw2) in zip(
-        dets1, from_view2_flags, vis_list, split_p1, split_d1, split_p2, split_d2,
-        orig_sizes, t1.image_sizes, t2.image_sizes,
+    for det, p1, p2, d2, (oh, ow), (th2, tw2) in zip(
+        dets1, split_p1, split_p2, split_d2, orig_sizes, t2.image_sizes
     ):
-        b_seed = det["boxes"].float()
+        b1 = det["boxes"].float()
         labels = det["labels"].long()
-        s_raw = det["scores"].float()
-        if len(b_seed):
+        s1 = det["scores"].float()
+        if len(b1):
             rows = torch.arange(len(labels), device=labels.device)
-            max_x1 = max(0.0, float(ow) - 1.0)
-            max_y1 = max(0.0, float(oh) - 1.0)
-
-            # View-1 box: original NMS box for View-1 seeds, RoI-decoded View-1 box for View-2 seeds
-            b1_dec = d1[rows, labels].clone()
-            b1_dec[:, [0, 2]] = (b1_dec[:, [0, 2]] * (float(ow) / max(1, tw1))).clamp(0.0, float(ow))
-            b1_dec[:, [1, 3]] = (b1_dec[:, [1, 3]] * (float(oh) / max(1, th1))).clamp(0.0, float(oh))
-            b1_dec[:, 0] = b1_dec[:, 0].clamp(0.0, max_x1)
-            b1_dec[:, 1] = b1_dec[:, 1].clamp(0.0, max_y1)
-            b1_dec[:, 2] = torch.maximum(b1_dec[:, 2].clamp(0.0, float(ow)), (b1_dec[:, 0] + 1.0).clamp(max=float(ow)))
-            b1_dec[:, 3] = torch.maximum(b1_dec[:, 3].clamp(0.0, float(oh)), (b1_dec[:, 1] + 1.0).clamp(max=float(oh)))
-            b1 = torch.where(from_v2[:, None], b1_dec, b_seed)
-
             b2 = d2[rows, labels].clone()
             b2[:, [0, 2]] = (b2[:, [0, 2]] * (float(ow) / max(1, tw2))).clamp(0.0, float(ow))
             b2[:, [1, 3]] = (b2[:, [1, 3]] * (float(oh) / max(1, th2))).clamp(0.0, float(oh))
             b2 = _flip_boxes_x(b2, ow)
-            # Ensure well-ordered non-degenerate boxes strictly inside [0, ow] x [0, oh]
-            b2[:, 0] = b2[:, 0].clamp(0.0, max_x1)
-            b2[:, 1] = b2[:, 1].clamp(0.0, max_y1)
-            b2[:, 2] = torch.maximum(b2[:, 2].clamp(0.0, float(ow)), (b2[:, 0] + 1.0).clamp(max=float(ow)))
-            b2[:, 3] = torch.maximum(b2[:, 3].clamp(0.0, float(oh)), (b2[:, 1] + 1.0).clamp(max=float(oh)))
+            # Ensure well-ordered non-degenerate fused boxes
+            b2[:, 2] = torch.maximum(b2[:, 2], b2[:, 0] + 1.0)
+            b2[:, 3] = torch.maximum(b2[:, 3], b2[:, 1] + 1.0)
 
-            p1_cls = p1[rows, labels].clamp(0.0, 1.0)
-            s1 = torch.where(from_v2, p1_cls, s_raw)
             s2_rep = p2[rows, labels].clamp(0.0, 1.0)
             iou_vec = elementwise_iou(b1, b2)
             if use_nwd:
@@ -585,32 +470,21 @@ def teacher_bidirectional_probe(
             w1 = s1.clamp(min=1e-4)[:, None]
             w2 = s2_rep.clamp(min=1e-4)[:, None]
             fused_boxes = (w1 * b1 + w2 * b2) / (w1 + w2)
-            fused_boxes[:, 0] = fused_boxes[:, 0].clamp(0.0, max_x1)
-            fused_boxes[:, 1] = fused_boxes[:, 1].clamp(0.0, max_y1)
-            fused_boxes[:, 2] = torch.maximum(
-                fused_boxes[:, 2].clamp(0.0, float(ow)), (fused_boxes[:, 0] + 1.0).clamp(max=float(ow))
-            )
-            fused_boxes[:, 3] = torch.maximum(
-                fused_boxes[:, 3].clamp(0.0, float(oh)), (fused_boxes[:, 1] + 1.0).clamp(max=float(oh))
-            )
+            fused_boxes[:, 0] = fused_boxes[:, 0].clamp(0.0, float(ow))
+            fused_boxes[:, 1] = fused_boxes[:, 1].clamp(0.0, float(oh))
+            fused_boxes[:, 2] = torch.maximum(fused_boxes[:, 2].clamp(0.0, float(ow)), fused_boxes[:, 0] + 1.0)
+            fused_boxes[:, 3] = torch.maximum(fused_boxes[:, 3].clamp(0.0, float(oh)), fused_boxes[:, 1] + 1.0)
 
-            deg_val = float(vis.get("degradation", 0.0))
-            w_v2 = (0.50 + 0.18 * deg_val) if (enable_photometric_probe and deg_val >= 0.20) else 0.50
-            w_v1 = 1.0 - w_v2
-            consensus_score = w_v1 * s1 + w_v2 * s2_rep
-            # Attenuate cross-view JS penalty mildly when View 2 was photometrically lifted on dark scenes
-            eff_cls_alpha = float(cls_alpha) * (1.0 - 0.35 * deg_val if (enable_photometric_probe and deg_val >= 0.20) else 1.0)
-            reliability = (consensus_score * torch.exp(-float(loc_alpha) * u_loc - eff_cls_alpha * u_cls)).clamp(0.0, 1.0)
-            probs_avg = (w_v1 * p1 + w_v2 * p2).clamp(min=1e-7)
+            consensus_score = 0.5 * (s1 + s2_rep)
+            reliability = (consensus_score * torch.exp(-float(loc_alpha) * u_loc - float(cls_alpha) * u_cls)).clamp(0.0, 1.0)
+            probs_avg = (0.5 * (p1 + p2)).clamp(min=1e-7)
             probs_avg = probs_avg / probs_avg.sum(dim=-1, keepdim=True)
         else:
-            b1 = b_seed
-            s1 = s_raw
-            fused_boxes = b_seed.clone()
-            consensus_score = s_raw.clone()
-            reliability = s_raw.clone()
-            u_loc = s_raw.clone()
-            u_cls = s_raw.clone()
+            fused_boxes = b1.clone()
+            consensus_score = s1.clone()
+            reliability = s1.clone()
+            u_loc = s1.clone()
+            u_cls = s1.clone()
             probs_avg = p1.clone()
 
         probed.append({
@@ -630,7 +504,6 @@ def teacher_bidirectional_probe(
         "features": {k: v.detach() for k, v in f1.items()},
         "transformed_sizes": list(t1.image_sizes),
         "original_sizes": orig_sizes,
-        "visibilities": vis_list,
     }
     return probed, teacher_cache
 
@@ -659,7 +532,6 @@ def extract_teacher_tri_zone_targets(
         nwd_constant=nwd_constant,
         loc_alpha=loc_alpha,
         cls_alpha=cls_alpha,
-        enable_photometric_probe=use_visibility_calibration,
     )
 
     outputs: list[dict[str, Any]] = []
@@ -672,9 +544,9 @@ def extract_teacher_tri_zone_targets(
         "degradation_mean": 0.0,
     }
     deg_scores = []
-    cached_vis = teacher_cache.get("visibilities") or [estimate_visibility_degradation(im) for im in images]
 
-    for vis, item in zip(cached_vis, probed):
+    for image, item in zip(images, probed):
+        vis = estimate_visibility_degradation(image)
         regime = str(vis["regime"])
         deg_scores.append(float(vis["degradation"]))
         if hasattr(calibrator, "observe_unlabeled_visibility"):
@@ -794,41 +666,17 @@ def strong_view_care(
         z1["boxes"] = _flip_boxes_x(z1["boxes"], w)
         z2["boxes"] = _flip_boxes_x(z2["boxes"], w)
 
-    # Small-object-safe Random Erasing / Cutout: never occlude > 35% of any Zone-1/Zone-2 box
-    # (prevents wiping out tiny 8x12 traffic lights/signs into solid gray while keeping their GT label!)
+    # Box-safe mild Random Erasing / Cutout (1-2 small patches simulating occlusion/glare)
     if enable_cutout and rng.random() < 0.40:
         _, h, w = img.shape
-        guard_parts = [b for b in (z1["boxes"], z2["boxes"]) if len(b) > 0]
-        guard_boxes = torch.cat(guard_parts, dim=0).float() if guard_parts else None
-        guard_areas = (
-            ((guard_boxes[:, 2] - guard_boxes[:, 0]).clamp(min=1.0)
-             * (guard_boxes[:, 3] - guard_boxes[:, 1]).clamp(min=1.0))
-            if guard_boxes is not None
-            else None
-        )
         n_patches = rng.randint(1, 2)
         for _ in range(n_patches):
             ph = max(4, int(h * rng.uniform(0.03, 0.10)))
             pw = max(4, int(w * rng.uniform(0.03, 0.10)))
+            y0 = rng.randint(0, max(0, h - ph))
+            x0 = rng.randint(0, max(0, w - pw))
             fill_val = rng.uniform(0.0, 1.0)
-            chosen_patch = None
-            for _attempt in range(4):
-                y0 = rng.randint(0, max(0, h - ph))
-                x0 = rng.randint(0, max(0, w - pw))
-                if guard_boxes is None or guard_areas is None:
-                    chosen_patch = (x0, y0)
-                    break
-                ix1 = torch.clamp(guard_boxes[:, 0], min=float(x0))
-                iy1 = torch.clamp(guard_boxes[:, 1], min=float(y0))
-                ix2 = torch.clamp(guard_boxes[:, 2], max=float(x0 + pw))
-                iy2 = torch.clamp(guard_boxes[:, 3], max=float(y0 + ph))
-                inter = (ix2 - ix1).clamp(min=0.0) * (iy2 - iy1).clamp(min=0.0)
-                if float((inter / guard_areas).max().item()) <= 0.35:
-                    chosen_patch = (x0, y0)
-                    break
-            if chosen_patch is not None:
-                px0, py0 = chosen_patch
-                img[:, py0:py0 + ph, px0:px0 + pw] = fill_val
+            img[:, y0:y0 + ph, x0:x0 + pw] = fill_val
 
     if return_flip:
         return img, z1, z2, flipped
@@ -876,33 +724,46 @@ def _rpn_forward_with_zone2_ignore(
     *,
     ignore_iou_thresh: float = 0.30,
 ) -> tuple[list[torch.Tensor], dict[str, torch.Tensor], int]:
-    """Run TorchVision RPN (preserving module hooks) while ignoring negative anchors overlapping Zone-2 boxes."""
-    orig_assign = rpn.assign_targets_to_anchors
-    ignored_anchors = [0]
+    """Run TorchVision RPN while ignoring negative anchors overlapping Zone-2 boxes.
 
-    def _assign_with_zone2_ignore(anchors, tgts):
-        labels, matched_gt_boxes = orig_assign(anchors, tgts)
-        for img_idx, (anc, lbl, z2_b) in enumerate(zip(anchors, labels, zone2_boxes_list)):
-            if len(z2_b) == 0 or len(anc) == 0:
-                continue
-            neg_inds = torch.where(lbl == 0)[0]
-            if len(neg_inds) == 0:
-                continue
-            max_z2_iou = box_iou(anc[neg_inds], z2_b).max(dim=1).values
-            ambig_neg = neg_inds[max_z2_iou >= ignore_iou_thresh]
-            if len(ambig_neg) > 0:
-                lbl = lbl.clone()
-                lbl[ambig_neg] = -1.0  # -1 is ignored by BalancedPositiveNegativeSampler
-                ignored_anchors[0] += int(len(ambig_neg))
-                labels[img_idx] = lbl
-        return labels, matched_gt_boxes
+    Prevents the RPN from crushing missed/adverse-weather Zone-2 objects into hard
+    background without altering genuine background negative sampling.
+    """
+    from torchvision.models.detection.rpn import concat_box_prediction_layers
 
-    rpn.assign_targets_to_anchors = _assign_with_zone2_ignore
-    try:
-        boxes, rpn_losses = rpn(images, features, targets)
-    finally:
-        rpn.assign_targets_to_anchors = orig_assign
-    return boxes, rpn_losses, ignored_anchors[0]
+    feat_list = list(features.values())
+    objectness, pred_bbox_deltas = rpn.head(feat_list)
+    anchors = rpn.anchor_generator(images, feat_list)
+
+    num_images = len(anchors)
+    num_anchors_per_level = [o[0].shape[0] * o[0].shape[1] * o[0].shape[2] for o in objectness]
+    objectness, pred_bbox_deltas = concat_box_prediction_layers(objectness, pred_bbox_deltas)
+    proposals = rpn.box_coder.decode(pred_bbox_deltas.detach(), anchors)
+    proposals = proposals.view(num_images, -1, 4)
+    boxes, _ = rpn.filter_proposals(proposals, objectness, images.image_sizes, num_anchors_per_level)
+
+    labels, matched_gt_boxes = rpn.assign_targets_to_anchors(anchors, targets)
+    ignored_anchors = 0
+    for img_idx, (anc, lbl, z2_b) in enumerate(zip(anchors, labels, zone2_boxes_list)):
+        if len(z2_b) == 0 or len(anc) == 0:
+            continue
+        neg_inds = torch.where(lbl == 0)[0]
+        if len(neg_inds) == 0:
+            continue
+        # Check IoU only for negative anchors to keep memory tiny
+        neg_anc = anc[neg_inds]
+        max_z2_iou = box_iou(neg_anc, z2_b).max(dim=1).values
+        ambig_neg = neg_inds[max_z2_iou >= ignore_iou_thresh]
+        if len(ambig_neg) > 0:
+            lbl[ambig_neg] = -1.0  # -1 is ignored by BalancedPositiveNegativeSampler
+            ignored_anchors += int(len(ambig_neg))
+        labels[img_idx] = lbl
+
+    regression_targets = rpn.box_coder.encode(matched_gt_boxes, anchors)
+    loss_objectness, loss_rpn_box_reg = rpn.compute_loss(
+        objectness, pred_bbox_deltas, labels, regression_targets
+    )
+    return boxes, {"loss_objectness": loss_objectness, "loss_rpn_box_reg": loss_rpn_box_reg}, ignored_anchors
 
 
 def _kl_soft_distillation(
@@ -981,17 +842,12 @@ def care_unsupervised_loss(
     teacher=None,
     teacher_cache: dict[str, Any] | None = None,
     flips: list[bool] | None = None,
-    class_counts: dict[int, int] | None = None,
     use_tri_zone: bool = True,
     giou_weight: float = 0.25,
     kl_zone1_weight: float = 0.15,
-    kl_zone2_weight: float = 0.12,
-    z2_reg_weight: float = 0.50,
-    z2_reg_loc_thresh: float = 0.72,
+    kl_zone2_weight: float = 0.05,
     temperature: float = 1.5,
     reg_loc_thresh: float = 0.55,
-    scale_by_batch_size: bool = True,
-    filter_zero_box_images: bool = True,
 ) -> tuple[torch.Tensor | None, dict[str, float]]:
     """Single-pass feature-shared CoRe-SSOD / CaRe-SSOD unsupervised loss.
 
@@ -1002,11 +858,9 @@ def care_unsupervised_loss(
        proposals by teacher background probability ``p_T(bg)`` attenuated by
        ``(1 - p_tp(z2))`` for Zone-2 overlaps, normalized to mean 1.0 (preserves
        background calibration and eliminates false-positive spam!).
-    3. **Task-Decoupled Foreground Supervision**: reliability- and tail-frequency-weighted
-       ROI CE + localization-gated Smooth-L1 & sampled-proposal GIoU regression on
-       geometrically stable Zone-1 boxes, plus decoupled localization regression on
-       high-stability Zone-2 boxes (``q_loc >= z2_reg_loc_thresh``) without forcing
-       hard Zone-2 class labels.
+    3. **Task-Decoupled Foreground Supervision**: reliability-weighted ROI CE +
+       localization-gated Smooth-L1 & sampled-proposal GIoU regression (only on
+       geometrically stable Zone-1 boxes with ``q_loc >= reg_loc_thresh``).
     4. **Calibrated Full-Distribution KL Distillation**: mild soft distillation on
        Zone-1 and Zone-2 boxes using bidirectional consensus probabilities (including
        background mass).
@@ -1015,18 +869,6 @@ def care_unsupervised_loss(
     has_z2 = use_tri_zone and any(len(z["boxes"]) > 0 for z in zone2_meta)
     if not has_z1 and not has_z2:
         return None, {"unsup": 0.0, "stability": 0.0, "suppressed_bg": 0}
-
-    total_batch_size = max(1, len(aug_images))
-    num_cls_total = int(model.roi_heads.box_predictor.cls_score.out_features)
-    cls_bal_lut: torch.Tensor | None = None
-    if class_counts:
-        positive_counts = {int(k): int(v) for k, v in class_counts.items() if int(v) > 0}
-        if positive_counts:
-            max_cnt = float(max(positive_counts.values()))
-            cls_bal_lut = torch.ones((num_cls_total,), dtype=torch.float32, device=aug_images[0].device)
-            for cid, cnt in positive_counts.items():
-                if 0 < cid < num_cls_total:
-                    cls_bal_lut[cid] = min(1.60, max(1.0, (max_cnt / max(10.0, float(cnt))) ** 0.15))
 
     original_sizes = [(int(im.shape[-2]), int(im.shape[-1])) for im in aug_images]
     transformed, transformed_targets = model.transform(aug_images, zone1_targets if has_z1 else None)
@@ -1037,73 +879,26 @@ def care_unsupervised_loss(
     ambig_trans = _scale_boxes_to_transformed(
         [z["boxes"] for z in zone2_meta], original_sizes, transformed.image_sizes
     )
-    z1_boxes_trans = _scale_boxes_to_transformed(
-        [z["boxes"] for z in zone1_meta], original_sizes, transformed.image_sizes
-    )
 
     total = None
     det_loss_val = 0.0
     stab_loss_val = 0.0
     suppressed_bg = 0
-    cached_rpn_proposals: dict[int, torch.Tensor] = {}
 
-    # 1. Zone-1 RPN + Conformal Soft-Negative ROI loss ONLY on images with >= 1 Zone-1 box
-    #    (An unlabeled image with 0 Zone-1 pseudo-boxes is unknown foreground — e.g. dark night —
-    #     NOT a verified empty negative image! Full feature maps are retained below for Zone-2 KL.)
+    # 1. Zone-1 RPN + Conformal Soft-Negative ROI loss
     if has_z1 and transformed_targets is not None:
-        positive = (
-            [i for i, target in enumerate(transformed_targets) if len(target["boxes"]) > 0]
-            if filter_zero_box_images
-            else list(range(len(transformed_targets)))
-        )
-        if len(positive) == len(aug_images):
-            det_images = transformed
-            det_features = features
-            det_targets = transformed_targets
-            det_orig_sizes = original_sizes
-            det_z1_meta = zone1_meta
-            det_z2_meta = zone2_meta
-            det_ambig = ambig_trans
-            det_flips = flips
-            det_t_cache = teacher_cache
-        else:
-            from torchvision.models.detection.image_list import ImageList
-
-            det_images = ImageList(
-                transformed.tensors[positive],
-                [transformed.image_sizes[i] for i in positive],
-            )
-            det_features = {k: v[positive] for k, v in features.items()}
-            det_targets = [transformed_targets[i] for i in positive]
-            det_orig_sizes = [original_sizes[i] for i in positive]
-            det_z1_meta = [zone1_meta[i] for i in positive]
-            det_z2_meta = [zone2_meta[i] for i in positive]
-            det_ambig = [ambig_trans[i] for i in positive]
-            det_flips = [flips[i] for i in positive] if flips is not None else None
-            det_t_cache = (
-                {
-                    "features": {k: v[positive] for k, v in teacher_cache["features"].items()},
-                    "transformed_sizes": [teacher_cache["transformed_sizes"][i] for i in positive],
-                }
-                if teacher_cache is not None
-                else None
-            )
-
-        det_has_z2 = use_tri_zone and any(len(b) > 0 for b in det_ambig)
-        if det_has_z2:
+        if use_tri_zone and has_z2:
             proposals, rpn_losses, ignored_rpn = _rpn_forward_with_zone2_ignore(
-                model.rpn, det_images, det_features, det_targets, det_ambig
+                model.rpn, transformed, features, transformed_targets, ambig_trans
             )
             suppressed_bg += ignored_rpn
         else:
-            proposals, rpn_losses = model.rpn(det_images, det_features, det_targets)
-        for p_slot, img_idx in enumerate(positive):
-            cached_rpn_proposals[img_idx] = proposals[p_slot].detach()
+            proposals, rpn_losses = model.rpn(transformed, features, transformed_targets)
 
         sampled_props, matched_idxs, labels_list, reg_targets_list = model.roi_heads.select_training_samples(
-            proposals, det_targets
+            proposals, transformed_targets
         )
-        box_features = model.roi_heads.box_roi_pool(det_features, sampled_props, det_images.image_sizes)
+        box_features = model.roi_heads.box_roi_pool(features, sampled_props, transformed.image_sizes)
         box_features = model.roi_heads.box_head(box_features)
         class_logits, box_regression = model.roi_heads.box_predictor(box_features)
 
@@ -1115,10 +910,10 @@ def care_unsupervised_loss(
         # Compute Conformal Soft-Negative weights for background ROI proposals
         cls_weights = torch.ones(len(labels), dtype=torch.float32, device=labels.device)
 
-        # (a) Foreground reliability (+ mild tail-class balance) weights from matched Zone-1 boxes
+        # (a) Foreground reliability weights from matched Zone-1 boxes
         fg_rel_per_prop = []
         fg_qloc_per_prop = []
-        for m_idx, z1_m in zip(matched_idxs, det_z1_meta):
+        for m_idx, z1_m in zip(matched_idxs, zone1_meta):
             rel = z1_m.get("reliability")
             qloc = z1_m.get("q_loc")
             if rel is None or len(rel) == 0:
@@ -1134,23 +929,21 @@ def care_unsupervised_loss(
         fg_rel_all = torch.cat(fg_rel_per_prop, dim=0)
         fg_qloc_all = torch.cat(fg_qloc_per_prop, dim=0)
         if bool(fg_mask.any()):
-            fg_w = 0.5 + 0.5 * fg_rel_all[fg_mask].clamp(0.0, 1.0)
-            if cls_bal_lut is not None:
-                fg_w = fg_w * cls_bal_lut[labels[fg_mask].clamp(0, num_cls_total - 1)]
-            cls_weights[fg_mask] = fg_w.detach()
+            # Smooth reliability weight in [0.5, 1.0] for Zone-1 positives
+            cls_weights[fg_mask] = (0.5 + 0.5 * fg_rel_all[fg_mask].clamp(0.0, 1.0)).detach()
 
         # (b) Background soft weights: teacher p_T(bg) * (1 - p_tp(z2 overlap)), normalized to mean 1.0
         if bool(bg_mask.any()):
             # Base teacher p_T(bg) via cached F1 features (zero extra backbone pass!)
             t_bg_all = None
-            if teacher is not None and det_t_cache is not None and det_flips is not None:
+            if teacher is not None and teacher_cache is not None and flips is not None:
                 t_props_list = []
                 for props, was_flipped, s_sz, o_sz, t_sz in zip(
                     sampled_props,
-                    det_flips,
-                    det_images.image_sizes,
-                    det_orig_sizes,
-                    det_t_cache["transformed_sizes"],
+                    flips,
+                    transformed.image_sizes,
+                    original_sizes,
+                    teacher_cache["transformed_sizes"],
                 ):
                     p = props.detach().clone()
                     p[:, [0, 2]] *= float(o_sz[1]) / max(1, s_sz[1])
@@ -1162,7 +955,7 @@ def care_unsupervised_loss(
                     t_props_list.append(p)
                 with torch.no_grad():
                     t_roi_f = teacher.roi_heads.box_roi_pool(
-                        det_t_cache["features"], t_props_list, det_t_cache["transformed_sizes"]
+                        teacher_cache["features"], t_props_list, teacher_cache["transformed_sizes"]
                     )
                     t_roi_f = teacher.roi_heads.box_head(t_roi_f)
                     t_logits, _ = teacher.roi_heads.box_predictor(t_roi_f)
@@ -1170,7 +963,7 @@ def care_unsupervised_loss(
 
             # Conformal Zone-2 attenuation: (1 - pi_hat_r(q_z2)) when proposal overlaps a Zone-2 box
             z2_atten_parts = []
-            for props, z2_b, z2_m in zip(sampled_props, det_ambig, det_z2_meta):
+            for props, z2_b, z2_m in zip(sampled_props, ambig_trans, zone2_meta):
                 atten = torch.ones(len(props), dtype=torch.float32, device=props.device)
                 if use_tri_zone and len(z2_b) > 0 and len(props) > 0:
                     iou_z2 = box_iou(props.detach(), z2_b)
@@ -1206,8 +999,6 @@ def care_unsupervised_loss(
             pred_deltas = box_reg[sampled_pos_inds, labels_pos].float()
             tgt_deltas = regression_targets[sampled_pos_inds].float()
             q_w = fg_qloc_all[sampled_pos_inds].detach().clamp(0.1, 1.0)
-            if cls_bal_lut is not None:
-                q_w = (q_w * cls_bal_lut[labels_pos.clamp(0, num_cls_total - 1)]).detach()
             per_box_l1 = F.smooth_l1_loss(pred_deltas, tgt_deltas, beta=1.0 / 9.0, reduction="none").sum(dim=1)
             loss_box = (per_box_l1 * q_w).sum() / max(1.0, float(labels.numel()))
 
@@ -1215,7 +1006,7 @@ def care_unsupervised_loss(
             if giou_weight > 0.0:
                 all_props_cat = torch.cat(sampled_props, dim=0)
                 gt_matched_parts = []
-                for m_idx, tgt_t in zip(matched_idxs, det_targets):
+                for m_idx, tgt_t in zip(matched_idxs, transformed_targets):
                     gb = tgt_t["boxes"].detach()
                     if len(gb) == 0:
                         gt_matched_parts.append(all_props_cat.new_zeros((len(m_idx), 4)))
@@ -1232,162 +1023,27 @@ def care_unsupervised_loss(
             loss_box = box_regression.sum() * 0.0
             loss_giou = box_regression.sum() * 0.0
 
-        det_scale = (float(len(positive)) / float(total_batch_size)) if scale_by_batch_size else 1.0
-        det_total = det_scale * (sum(rpn_losses.values()) + loss_cls + loss_box)
-        scaled_giou = det_scale * loss_giou
-        total = det_total + scaled_giou
+        det_total = sum(rpn_losses.values()) + loss_cls + loss_box
+        total = det_total + loss_giou
         det_loss_val = float(det_total.detach())
-        stab_loss_val += float(scaled_giou.detach())
+        stab_loss_val += float(loss_giou.detach())
 
-    # 2. Decoupled Zone-2 High-Stability Localization Regression (without hard class forcing!)
-    #    Zone-2 boxes with strong cross-view geometric consensus (q_loc >= z2_reg_loc_thresh) and
-    #    calibrated PAVA precision (p_tp >= 0.35) supervise student box regression on matching RPN proposals.
-    if use_tri_zone and float(z2_reg_weight) > 0.0:
-        z2_stable_entries: list[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor]] = []
-        for img_idx, (z2_b, z2_m) in enumerate(zip(ambig_trans, zone2_meta)):
-            qloc_t = z2_m.get("q_loc")
-            lbl_t = z2_m.get("labels")
-            if len(z2_b) == 0 or qloc_t is None or lbl_t is None or len(qloc_t) != len(z2_b):
-                continue
-            ptp_t = z2_m.get("p_tp", z2_m.get("reliability", qloc_t))
-            qloc_dev = qloc_t.to(z2_b.device).float()
-            ptp_dev = ptp_t.to(z2_b.device).float()
-            lbl_dev = lbl_t.to(z2_b.device).long()
-            stable_mask = (
-                (qloc_dev >= float(z2_reg_loc_thresh))
-                & (ptp_dev >= 0.35)
-                & (lbl_dev >= 1)
-                & (lbl_dev < num_cls_total)
-            )
-            if bool(stable_mask.any()):
-                w_st = (ptp_dev[stable_mask] * qloc_dev[stable_mask]).clamp(0.10, 1.0)
-                if cls_bal_lut is not None:
-                    w_st = w_st * cls_bal_lut[lbl_dev[stable_mask]]
-                z2_stable_entries.append(
-                    (img_idx, z2_b[stable_mask].detach(), lbl_dev[stable_mask].detach(), w_st.detach())
-                )
-
-        if z2_stable_entries:
-            missing_rpn_ids = [idx for idx, *_ in z2_stable_entries if idx not in cached_rpn_proposals]
-            if missing_rpn_ids:
-                from torchvision.models.detection.image_list import ImageList
-                from ssod_research.baselines import extract_rpn_proposals_only
-
-                extra_imgs = ImageList(
-                    transformed.tensors[missing_rpn_ids],
-                    [transformed.image_sizes[idx] for idx in missing_rpn_ids],
-                )
-                extra_feats = {k: v[missing_rpn_ids] for k, v in features.items()}
-                extra_props = extract_rpn_proposals_only(model.rpn, extra_imgs, extra_feats)
-                for p_slot, idx in enumerate(missing_rpn_ids):
-                    cached_rpn_proposals[idx] = extra_props[p_slot].detach()
-
-            z2_props_per_img: list[torch.Tensor] = []
-            z2_tgt_boxes_list: list[torch.Tensor] = []
-            z2_tgt_lbls_list: list[torch.Tensor] = []
-            z2_tgt_w_list: list[torch.Tensor] = []
-            active_z2_reg_imgs = 0
-            for idx in range(len(aug_images)):
-                z2_props_per_img.append(transformed.tensors.new_zeros((0, 4)))
-            for img_idx, st_boxes, st_lbls, st_w in z2_stable_entries:
-                z1_b = z1_boxes_trans[img_idx]
-                if len(z1_b) > 0:
-                    non_z1 = box_iou(st_boxes, z1_b).max(dim=1).values < 0.50
-                    st_boxes = st_boxes[non_z1]
-                    st_lbls = st_lbls[non_z1]
-                    st_w = st_w[non_z1]
-                if len(st_boxes) == 0:
-                    continue
-
-                th_i, tw_i = transformed.image_sizes[img_idx]
-                bw = (st_boxes[:, 2] - st_boxes[:, 0]).clamp(min=2.0)
-                bh = (st_boxes[:, 3] - st_boxes[:, 1]).clamp(min=2.0)
-                # Deterministic +-8% spatial jitter proposals guarantee non-zero regression deltas
-                # even for tiny 8x12 traffic lights or night objects not yet proposed by student RPN
-                jit_a = torch.stack([
-                    (st_boxes[:, 0] - 0.08 * bw).clamp(0.0, max(0.0, float(tw_i) - 1.0)),
-                    (st_boxes[:, 1] - 0.08 * bh).clamp(0.0, max(0.0, float(th_i) - 1.0)),
-                    (st_boxes[:, 2] - 0.04 * bw).clamp(1.0, float(tw_i)),
-                    (st_boxes[:, 3] - 0.04 * bh).clamp(1.0, float(th_i)),
-                ], dim=1)
-                jit_b = torch.stack([
-                    (st_boxes[:, 0] + 0.04 * bw).clamp(0.0, max(0.0, float(tw_i) - 1.0)),
-                    (st_boxes[:, 1] + 0.04 * bh).clamp(0.0, max(0.0, float(th_i) - 1.0)),
-                    (st_boxes[:, 2] + 0.08 * bw).clamp(1.0, float(tw_i)),
-                    (st_boxes[:, 3] + 0.08 * bh).clamp(1.0, float(th_i)),
-                ], dim=1)
-                jit_a[:, 2] = torch.maximum(jit_a[:, 2], (jit_a[:, 0] + 1.0).clamp(max=float(tw_i)))
-                jit_a[:, 3] = torch.maximum(jit_a[:, 3], (jit_a[:, 1] + 1.0).clamp(max=float(th_i)))
-                jit_b[:, 2] = torch.maximum(jit_b[:, 2], (jit_b[:, 0] + 1.0).clamp(max=float(tw_i)))
-                jit_b[:, 3] = torch.maximum(jit_b[:, 3], (jit_b[:, 1] + 1.0).clamp(max=float(th_i)))
-                seed_props = torch.cat([jit_a, jit_b], dim=0)
-
-                cand_p = cached_rpn_proposals.get(img_idx)
-                if cand_p is not None and len(cand_p) > 0:
-                    if len(z1_b) > 0:
-                        cand_p = cand_p[box_iou(cand_p, z1_b).max(dim=1).values < 0.50]
-                    cand_all = torch.cat([seed_props, cand_p], dim=0)
-                else:
-                    cand_all = seed_props
-
-                ious_st = box_iou(cand_all, st_boxes)
-                max_iou_st, best_st = ious_st.max(dim=1)
-                pos_m = max_iou_st >= 0.50
-                if not bool(pos_m.any()):
-                    continue
-                sel_inds = torch.where(pos_m)[0]
-                if len(sel_inds) > 64:
-                    top_order = torch.argsort(max_iou_st[sel_inds], descending=True)[:64]
-                    sel_inds = sel_inds[top_order]
-                m_props = cand_all[sel_inds].detach()
-                m_best = best_st[sel_inds]
-                z2_props_per_img[img_idx] = m_props
-                z2_tgt_boxes_list.append(st_boxes[m_best])
-                z2_tgt_lbls_list.append(st_lbls[m_best])
-                z2_tgt_w_list.append(st_w[m_best])
-                active_z2_reg_imgs += 1
-
-            if active_z2_reg_imgs > 0:
-                z2_rf = model.roi_heads.box_roi_pool(features, z2_props_per_img, transformed.image_sizes)
-                z2_rf = model.roi_heads.box_head(z2_rf)
-                _, z2_box_reg = model.roi_heads.box_predictor(z2_rf)
-                n_z2_p = z2_box_reg.shape[0]
-                z2_box_reg = z2_box_reg.reshape(n_z2_p, num_cls_total, 4)
-                cat_props = torch.cat([p for p in z2_props_per_img if len(p) > 0], dim=0).float()
-                cat_boxes = torch.cat(z2_tgt_boxes_list, dim=0).float()
-                cat_lbls = torch.cat(z2_tgt_lbls_list, dim=0).long()
-                cat_w = torch.cat(z2_tgt_w_list, dim=0).float()
-                rows_z2 = torch.arange(n_z2_p, device=z2_box_reg.device)
-                pred_z2_deltas = z2_box_reg[rows_z2, cat_lbls].float()
-                tgt_z2_deltas = model.roi_heads.box_coder.encode_single(cat_boxes, cat_props).float()
-                l1_z2 = F.smooth_l1_loss(pred_z2_deltas, tgt_z2_deltas, beta=1.0 / 9.0, reduction="none").sum(dim=1)
-                loss_z2_l1 = (l1_z2 * cat_w).sum() / max(64.0, float(n_z2_p))
-                if giou_weight > 0.0:
-                    dec_z2 = model.roi_heads.box_coder.decode_single(pred_z2_deltas, cat_props)
-                    loss_z2_giou = float(giou_weight) * _giou_consistency_loss(dec_z2, cat_boxes, cat_w)
-                else:
-                    loss_z2_giou = loss_z2_l1 * 0.0
-                z2_reg_scale = (float(active_z2_reg_imgs) / float(total_batch_size)) if scale_by_batch_size else 1.0
-                loss_z2_reg = z2_reg_scale * float(z2_reg_weight) * (loss_z2_l1 + loss_z2_giou)
-                total = loss_z2_reg if total is None else (total + loss_z2_reg)
-                stab_loss_val += float(loss_z2_reg.detach())
-
-    # 3. Mild calibrated full-distribution KL distillation on Zone 1 (reusing student FPN)
-    n_z1_imgs = sum(1 for b in z1_boxes_trans if len(b) > 0)
-    if kl_zone1_weight > 0.0 and n_z1_imgs > 0:
+    # 2. Mild calibrated full-distribution KL distillation on Zone 1 (reusing student FPN)
+    z1_boxes_trans = _scale_boxes_to_transformed(
+        [z["boxes"] for z in zone1_meta], original_sizes, transformed.image_sizes
+    )
+    if kl_zone1_weight > 0.0 and sum(len(b) for b in z1_boxes_trans) > 0:
         roi_f1 = model.roi_heads.box_roi_pool(features, z1_boxes_trans, transformed.image_sizes)
         roi_f1 = model.roi_heads.box_head(roi_f1)
         logits1, _ = model.roi_heads.box_predictor(roi_f1)
         probs1 = torch.cat([z["probs"] for z in zone1_meta], dim=0)
         rel1 = torch.cat([z["reliability"] for z in zone1_meta], dim=0)
-        kl1_scale = (float(n_z1_imgs) / float(total_batch_size)) if scale_by_batch_size else 1.0
-        loss_kl1 = kl1_scale * float(kl_zone1_weight) * _kl_soft_distillation(logits1, probs1, rel1, temperature=temperature)
+        loss_kl1 = float(kl_zone1_weight) * _kl_soft_distillation(logits1, probs1, rel1, temperature=temperature)
         total = loss_kl1 if total is None else (total + loss_kl1)
         stab_loss_val += float(loss_kl1.detach())
 
-    # 4. Mild calibrated full-distribution KL distillation on Zone 2 (includes background mass)
-    n_z2_imgs = sum(1 for b in ambig_trans if len(b) > 0)
-    if use_tri_zone and kl_zone2_weight > 0.0 and n_z2_imgs > 0:
+    # 3. Mild calibrated full-distribution KL distillation on Zone 2 (includes background mass)
+    if use_tri_zone and kl_zone2_weight > 0.0 and sum(len(b) for b in ambig_trans) > 0:
         roi_f2 = model.roi_heads.box_roi_pool(features, ambig_trans, transformed.image_sizes)
         roi_f2 = model.roi_heads.box_head(roi_f2)
         logits2, _ = model.roi_heads.box_predictor(roi_f2)
@@ -1395,8 +1051,7 @@ def care_unsupervised_loss(
         p_tp2 = torch.cat(
             [z.get("p_tp", z["reliability"]) for z in zone2_meta], dim=0
         )
-        kl2_scale = (float(n_z2_imgs) / float(total_batch_size)) if scale_by_batch_size else 1.0
-        loss_kl2 = kl2_scale * float(kl_zone2_weight) * _kl_soft_distillation(logits2, probs2, p_tp2, temperature=temperature)
+        loss_kl2 = float(kl_zone2_weight) * _kl_soft_distillation(logits2, probs2, p_tp2, temperature=temperature)
         total = loss_kl2 if total is None else (total + loss_kl2)
         stab_loss_val += float(loss_kl2.detach())
 

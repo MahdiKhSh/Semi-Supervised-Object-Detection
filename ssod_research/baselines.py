@@ -28,33 +28,8 @@ from typing import Any
 
 import torch
 import torch.nn.functional as F
-from torchvision.models.detection.rpn import concat_box_prediction_layers
 
 from ssod_research.care_ssod import _flip_boxes_x
-
-
-@torch.no_grad()
-def extract_rpn_proposals_only(rpn, images, features: dict[str, torch.Tensor]) -> list[torch.Tensor]:
-    """Extract RPN proposals without targets while preserving training pre/post-NMS limits (2000).
-
-    Calling ``rpn(images, features, None)`` with ``rpn.training=True`` raises
-    ``ValueError('targets should not be None')`` in TorchVision, whereas toggling
-    ``rpn.training=False`` halves ``pre_nms_top_n`` and ``post_nms_top_n`` (2000 -> 1000).
-    """
-    for hook in rpn._forward_pre_hooks.values():
-        res = hook(rpn, (images, features, None))
-        if res is not None:
-            images, features, _ = res
-    feat_list = list(features.values())
-    objectness, pred_bbox_deltas = rpn.head(feat_list)
-    anchors = rpn.anchor_generator(images, feat_list)
-    num_images = len(anchors)
-    num_anchors_per_level = [o[0].shape[0] * o[0].shape[1] * o[0].shape[2] for o in objectness]
-    objectness, pred_bbox_deltas = concat_box_prediction_layers(objectness, pred_bbox_deltas)
-    proposals = rpn.box_coder.decode(pred_bbox_deltas.detach(), anchors)
-    proposals = proposals.view(num_images, -1, 4)
-    boxes, _ = rpn.filter_proposals(proposals, objectness, images.image_sizes, num_anchors_per_level)
-    return [b.detach() for b in boxes]
 
 
 # ------------------------------------------------------------------ 1. Soft Teacher (ICCV 2021)
@@ -188,9 +163,8 @@ def _slice_target_by_mask(target: dict[str, torch.Tensor], mask: torch.Tensor) -
     out = {
         "boxes": target["boxes"][mask],
         "labels": target["labels"][mask],
+        "image_id": target["image_id"],
     }
-    if "image_id" in target:
-        out["image_id"] = target["image_id"]
     b = out["boxes"]
     out["area"] = ((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])).clamp(min=0.0)
     out["iscrowd"] = torch.zeros(len(b), dtype=torch.long, device=b.device)
@@ -207,11 +181,8 @@ def soft_teacher_unsupervised_loss(
     teacher_cache: dict[str, Any],
     *,
     cls_valid_list: list[torch.Tensor] | None = None,
-    scale_by_batch_size: bool = True,
-    filter_zero_box_images: bool = True,
 ) -> tuple[torch.Tensor | None, dict[str, float]]:
     """Faithful Soft Teacher (ICCV 2021) unsupervised loss with decoupled cls/reg & soft-negatives."""
-    total_batch_size = max(1, len(aug_images))
     if cls_valid_list is None:
         cls_targets = aug_targets
     else:
@@ -224,34 +195,10 @@ def soft_teacher_unsupervised_loss(
         for t, m in zip(aug_targets, reg_valid_list)
     ]
 
-    if filter_zero_box_images:
-        active = [
-            i for i in range(len(aug_images))
-            if len(cls_targets[i]["boxes"]) > 0 or len(reg_targets[i]["boxes"]) > 0
-        ]
-    else:
-        active = list(range(len(aug_images)))
-    if not active:
-        return None, {"unsup": 0.0, "stability": 0.0, "active_cls_images": 0, "active_reg_images": 0}
-
-    if len(active) != len(aug_images):
-        aug_images = [aug_images[i] for i in active]
-        cls_targets = [cls_targets[i] for i in active]
-        reg_targets = [reg_targets[i] for i in active]
-        flips = [flips[i] for i in active]
-        teacher_cache = {
-            "features": {k: v[active] for k, v in teacher_cache["features"].items()},
-            "transformed_sizes": [teacher_cache["transformed_sizes"][i] for i in active],
-        }
-
-    cls_pos = (
-        [i for i, t in enumerate(cls_targets) if len(t["boxes"]) > 0]
-        if filter_zero_box_images
-        else list(range(len(cls_targets)))
-    )
-    reg_pos = [i for i, t in enumerate(reg_targets) if len(t["boxes"]) > 0]
-    has_cls = len(cls_pos) > 0 and (not filter_zero_box_images or any(len(t["boxes"]) > 0 for t in cls_targets))
-    has_reg = len(reg_pos) > 0
+    has_cls = any(len(t["boxes"]) > 0 for t in cls_targets)
+    has_reg = any(len(t["boxes"]) > 0 for t in reg_targets)
+    if not has_cls and not has_reg:
+        return None, {"unsup": 0.0, "stability": 0.0}
 
     original_sizes = [(int(im.shape[-2]), int(im.shape[-1])) for im in aug_images]
     transformed, trans_cls_targets = model.transform(aug_images, cls_targets if has_cls else None)
@@ -260,41 +207,13 @@ def soft_teacher_unsupervised_loss(
         s_features = {"0": s_features}
 
     total = None
-    proposals_by_idx: dict[int, torch.Tensor] = {}
-
-    # 1. RPN + Soft-Negative Classification ONLY on images with >= 1 cls_valid box
+    # 1. RPN + Soft-Negative Classification on cls_valid targets ONLY
     if has_cls and trans_cls_targets is not None:
-        if len(cls_pos) == len(aug_images):
-            cls_images = transformed
-            cls_s_features = s_features
-            cls_t_sub = trans_cls_targets
-            cls_flips = flips
-            cls_orig_sizes = original_sizes
-            cls_t_cache = teacher_cache
-        else:
-            from torchvision.models.detection.image_list import ImageList
-
-            cls_images = ImageList(
-                transformed.tensors[cls_pos],
-                [transformed.image_sizes[i] for i in cls_pos],
-            )
-            cls_s_features = {k: v[cls_pos] for k, v in s_features.items()}
-            cls_t_sub = [trans_cls_targets[i] for i in cls_pos]
-            cls_flips = [flips[i] for i in cls_pos]
-            cls_orig_sizes = [original_sizes[i] for i in cls_pos]
-            cls_t_cache = {
-                "features": {k: v[cls_pos] for k, v in teacher_cache["features"].items()},
-                "transformed_sizes": [teacher_cache["transformed_sizes"][i] for i in cls_pos],
-            }
-
-        proposals_cls, rpn_losses = model.rpn(cls_images, cls_s_features, cls_t_sub)
-        for idx, prop in zip(cls_pos, proposals_cls):
-            proposals_by_idx[idx] = prop
-
+        proposals, rpn_losses = model.rpn(transformed, s_features, trans_cls_targets)
         sampled_props, _, labels_list, _ = model.roi_heads.select_training_samples(
-            proposals_cls, cls_t_sub
+            proposals, trans_cls_targets
         )
-        box_features = model.roi_heads.box_roi_pool(cls_s_features, sampled_props, cls_images.image_sizes)
+        box_features = model.roi_heads.box_roi_pool(s_features, sampled_props, transformed.image_sizes)
         box_features = model.roi_heads.box_head(box_features)
         class_logits, _ = model.roi_heads.box_predictor(box_features)
 
@@ -302,10 +221,10 @@ def soft_teacher_unsupervised_loss(
         t_props_list = []
         for props, was_flipped, s_sz, o_sz, t_sz in zip(
             sampled_props,
-            cls_flips,
-            cls_images.image_sizes,
-            cls_orig_sizes,
-            cls_t_cache["transformed_sizes"],
+            flips,
+            transformed.image_sizes,
+            original_sizes,
+            teacher_cache["transformed_sizes"],
         ):
             p = props.detach().clone()
             p[:, [0, 2]] *= float(o_sz[1]) / max(1, s_sz[1])
@@ -318,7 +237,7 @@ def soft_teacher_unsupervised_loss(
 
         with torch.no_grad():
             t_roi_f = teacher.roi_heads.box_roi_pool(
-                cls_t_cache["features"], t_props_list, cls_t_cache["transformed_sizes"]
+                teacher_cache["features"], t_props_list, teacher_cache["transformed_sizes"]
             )
             t_roi_f = teacher.roi_heads.box_head(t_roi_f)
             t_logits, _ = teacher.roi_heads.box_predictor(t_roi_f)
@@ -333,73 +252,50 @@ def soft_teacher_unsupervised_loss(
             weights[bg_mask] = bg_r / bg_r.mean().clamp(min=1e-4)
         loss_cls = (per_sample_cls * weights).sum() / weights.sum().clamp(min=1.0)
         rpn_total = sum(rpn_losses.values())
-        cls_scale = (float(len(cls_pos)) / float(total_batch_size)) if scale_by_batch_size else 1.0
-        total = cls_scale * (rpn_total + loss_cls)
+        total = rpn_total + loss_cls
+    else:
+        # Still generate proposals (eval/no-target RPN path) for jitter-verified box regression
+        proposals, _ = model.rpn(transformed, s_features, None)
 
     # 2. Box regression ONLY on foreground proposals matched to jitter-verified reg_valid targets
     if has_reg:
-        missing_reg = [i for i in reg_pos if i not in proposals_by_idx]
-        if missing_reg:
-            from torchvision.models.detection.image_list import ImageList
-
-            extra_imgs = ImageList(
-                transformed.tensors[missing_reg],
-                [transformed.image_sizes[i] for i in missing_reg],
-            )
-            extra_feats = {k: v[missing_reg] for k, v in s_features.items()}
-            extra_props = extract_rpn_proposals_only(model.rpn, extra_imgs, extra_feats)
-            for idx, prop in zip(missing_reg, extra_props):
-                proposals_by_idx[idx] = prop
-
-        reg_props_in = [proposals_by_idx[i] for i in reg_pos]
+        # Transform reg_targets to student transformed coordinates without redoing backbone
         trans_reg_targets = []
-        for i in reg_pos:
-            tgt = reg_targets[i]
-            oh, ow = original_sizes[i]
-            th, tw = transformed.image_sizes[i]
+        for tgt, (oh, ow), (th, tw) in zip(reg_targets, original_sizes, transformed.image_sizes):
             b = tgt["boxes"].clone()
-            b[:, [0, 2]] *= float(tw) / max(1, ow)
-            b[:, [1, 3]] *= float(th) / max(1, oh)
+            if len(b):
+                b[:, [0, 2]] *= float(tw) / max(1, ow)
+                b[:, [1, 3]] *= float(th) / max(1, oh)
             trans_reg_targets.append({"boxes": b, "labels": tgt["labels"]})
 
-        reg_s_features = (
-            s_features if len(reg_pos) == len(aug_images) else {k: v[reg_pos] for k, v in s_features.items()}
-        )
-        reg_img_sizes = [transformed.image_sizes[i] for i in reg_pos]
         reg_props, _, reg_labels_list, reg_gt_deltas_list = model.roi_heads.select_training_samples(
-            reg_props_in, trans_reg_targets
+            proposals, trans_reg_targets
         )
         reg_labels = torch.cat(reg_labels_list, dim=0)
         reg_gt_deltas = torch.cat(reg_gt_deltas_list, dim=0)
         pos_inds = torch.where(reg_labels > 0)[0]
         if len(pos_inds) > 0:
-            pos_props_per_img = [p_img[l_img > 0] for p_img, l_img in zip(reg_props, reg_labels_list)]
-            pos_feats = model.roi_heads.box_roi_pool(reg_s_features, pos_props_per_img, reg_img_sizes)
+            # Pool only positive proposals per image to keep compute minimal
+            pos_props_per_img = []
+            for p_img, l_img in zip(reg_props, reg_labels_list):
+                pos_props_per_img.append(p_img[l_img > 0])
+            pos_feats = model.roi_heads.box_roi_pool(s_features, pos_props_per_img, transformed.image_sizes)
             pos_feats = model.roi_heads.box_head(pos_feats)
             pos_logits, pos_box_reg = model.roi_heads.box_predictor(pos_feats)
             n_pos, num_classes = pos_logits.shape
             pos_box_reg = pos_box_reg.reshape(n_pos, num_classes, 4)
             labels_pos = reg_labels[pos_inds]
-            reg_scale = (float(len(reg_pos)) / float(total_batch_size)) if scale_by_batch_size else 1.0
-            loss_box = reg_scale * (
-                F.smooth_l1_loss(
-                    pos_box_reg[torch.arange(n_pos, device=labels_pos.device), labels_pos].float(),
-                    reg_gt_deltas[pos_inds].float(),
-                    beta=1.0 / 9.0,
-                    reduction="sum",
-                )
-                / max(1, reg_labels.numel())
-            )
+            loss_box = F.smooth_l1_loss(
+                pos_box_reg[torch.arange(n_pos, device=labels_pos.device), labels_pos],
+                reg_gt_deltas[pos_inds],
+                beta=1.0 / 9.0,
+                reduction="sum",
+            ) / max(1, reg_labels.numel())
             total = loss_box if total is None else (total + loss_box)
 
     if total is None:
-        return None, {"unsup": 0.0, "stability": 0.0, "active_cls_images": len(cls_pos), "active_reg_images": len(reg_pos)}
-    return total, {
-        "unsup": float(total.detach()),
-        "stability": 0.0,
-        "active_cls_images": len(cls_pos),
-        "active_reg_images": len(reg_pos),
-    }
+        return None, {"unsup": 0.0, "stability": 0.0}
+    return total, {"unsup": float(total.detach()), "stability": 0.0}
 
 
 # ------------------------------------------------------------------ 2. Dynamic GMM (Consistent-Teacher style)
