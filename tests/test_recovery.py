@@ -456,7 +456,13 @@ def test_codex_session_restart_reconstructs_full_state(tmp_path):
     reg.mark_running("core__s2", pid=99999999)  # crashed prior session
     reg.save_suite_state("core", tmp_path / "core_runs", "python scripts/run_suite.py --preset core --resume", {})
 
-    state = inspect_codex_session(ROOT, db_path=db_path)
+    # Exercise recovery against a self-contained workspace, not delivery docs.
+    workspace = tmp_path / "workspace"
+    docs = workspace / "docs"
+    docs.mkdir(parents=True)
+    for name in ("CODEX_HANDOFF.md", "PROJECT_PROGRESS.md", "DECISIONS.md"):
+        (docs / name).write_text("# Recovery test fixture\n", encoding="utf-8")
+    state = inspect_codex_session(workspace, db_path=db_path)
     assert state["docs"]["CODEX_HANDOFF.md"]["exists"] is True
     assert state["docs"]["PROJECT_PROGRESS.md"]["exists"] is True
     assert state["docs"]["DECISIONS.md"]["exists"] is True
