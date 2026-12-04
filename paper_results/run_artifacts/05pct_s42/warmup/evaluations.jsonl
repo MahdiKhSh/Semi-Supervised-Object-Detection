@@ -1,0 +1,1 @@
+{"AP": 0.1507392161187767, "AP50": 0.3423736528989591, "AP75": 0.11416768496197348, "AP_small": 0.04703095994892497, "AP_medium": 0.1770976633807192, "AP_large": 0.33058411083268435, "images": 10000, "seconds": 458.09, "complete": true, "eval_key": "ee584f7c5454f604db6fdbd4a866656797566d93f9600e501a5ed01430aac3d6", "step": 3000, "partial_validation": false}

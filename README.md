@@ -2,7 +2,7 @@ Research archive branch. Original source README: [README.original-v2.md](README.
 
 # CoRe-SSOD v2 | Research artifact snapshot
 
-> Work in progress — automatically generated 2026-12-02T07:28:29.592946+00:00. Not a final paper or a claim of state of the art.
+> Work in progress — automatically generated 2026-12-04T04:29:45.448156+00:00. Not a final paper or a claim of state of the art.
 
 ## Research objective
 
@@ -32,8 +32,8 @@ Protocol above is the intended v2 configuration; inspect `metadata/experiment_pl
 
 ## Status
 
-- Completed final results in CSV: **13** (primary: 13/36).
-- Recorded primary optimizer steps: 135,425 / 378,000.
+- Completed final results in CSV: **19** (primary: 19/36).
+- Recorded primary optimizer steps: 192,650 / 378,000.
 - Raw logs can be newer than the frozen final CSV. Active runs never count as completed endpoint results.
 - All AP values in derived tables are multiplied by 100; differences are percentage points. Original CSV keeps the original units.
 
@@ -41,12 +41,18 @@ Protocol above is the intended v2 configuration; inspect `metadata/experiment_pl
 
 | Group | Method | AP | AP50 | AP75 | AP_small | AP_medium | AP_large |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 05pct_s42 | Warmup | 15.074 | 34.237 | 11.417 | 4.703 | 17.710 | 33.058 |
 | 10pct_s123 | CoRe-SSOD | 19.439 | 40.349 | 15.986 | 6.558 | 22.286 | 39.284 |
 | 10pct_s123 | Consistent Teacher | 19.029 | 40.046 | 15.131 | 6.126 | 21.622 | 39.114 |
 | 10pct_s123 | Mean Teacher | 18.402 | 39.049 | 14.779 | 5.873 | 21.337 | 37.954 |
 | 10pct_s123 | Soft Teacher | 18.109 | 38.697 | 14.489 | 5.801 | 21.126 | 37.572 |
 | 10pct_s123 | Supervised | 16.986 | 37.109 | 13.330 | 5.370 | 19.276 | 35.221 |
 | 10pct_s123 | Warmup | 16.222 | 36.235 | 12.417 | 5.173 | 18.575 | 34.892 |
+| 10pct_s2026 | Consistent Teacher | 18.827 | 40.062 | 15.058 | 6.035 | 21.363 | 39.472 |
+| 10pct_s2026 | CoRe-SSOD | 18.716 | 39.611 | 15.239 | 6.185 | 21.530 | 39.180 |
+| 10pct_s2026 | Mean Teacher | 18.199 | 38.844 | 14.616 | 5.828 | 20.851 | 38.786 |
+| 10pct_s2026 | Soft Teacher | 17.816 | 38.456 | 14.291 | 5.795 | 20.386 | 38.271 |
+| 10pct_s2026 | Supervised | 16.488 | 36.397 | 12.688 | 5.275 | 18.740 | 36.297 |
 | 10pct_s2026 | Warmup | 15.724 | 35.447 | 11.869 | 5.053 | 18.488 | 33.234 |
 | 10pct_s42 | CoRe-SSOD | 18.910 | 39.539 | 15.368 | 6.299 | 21.765 | 39.984 |
 | 10pct_s42 | Consistent Teacher | 18.690 | 39.396 | 15.121 | 5.977 | 21.480 | 39.083 |
@@ -59,11 +65,11 @@ Protocol above is the intended v2 configuration; inspect `metadata/experiment_pl
 
 | Labeled % | Method | n | AP | AP50 | AP75 | AP_small | AP_medium | AP_large |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | Supervised | 2 | 16.859 ± 0.179 | 36.792 ± 0.449 | 13.300 ± 0.042 | 5.404 ± 0.048 | 19.218 ± 0.082 | 35.700 ± 0.678 |
-| 10 | Mean Teacher | 2 | 18.237 ± 0.233 | 38.655 ± 0.557 | 14.735 ± 0.062 | 5.850 ± 0.032 | 21.147 ± 0.269 | 38.117 ± 0.231 |
-| 10 | Soft Teacher | 2 | 17.960 ± 0.210 | 38.374 ± 0.457 | 14.391 ± 0.138 | 5.634 ± 0.236 | 20.923 ± 0.288 | 37.712 ± 0.198 |
-| 10 | Consistent Teacher | 2 | 18.860 ± 0.240 | 39.721 ± 0.459 | 15.126 ± 0.007 | 6.051 ± 0.105 | 21.551 ± 0.100 | 39.099 ± 0.022 |
-| 10 | CoRe-SSOD | 2 | 19.175 ± 0.374 | 39.944 ± 0.573 | 15.677 ± 0.437 | 6.429 ± 0.183 | 22.025 ± 0.368 | 39.634 ± 0.495 |
+| 10 | Supervised | 3 | 16.736 ± 0.249 | 36.660 ± 0.391 | 13.096 ± 0.355 | 5.361 ± 0.082 | 19.059 ± 0.282 | 35.899 ± 0.591 |
+| 10 | Mean Teacher | 3 | 18.225 ± 0.166 | 38.718 ± 0.408 | 14.695 ± 0.082 | 5.842 ± 0.026 | 21.048 ± 0.256 | 38.340 ± 0.419 |
+| 10 | Soft Teacher | 3 | 17.912 ± 0.170 | 38.401 ± 0.327 | 14.358 ± 0.114 | 5.688 ± 0.191 | 20.744 ± 0.371 | 37.898 ± 0.352 |
+| 10 | Consistent Teacher | 3 | 18.849 ± 0.171 | 39.835 ± 0.380 | 15.103 ± 0.039 | 6.046 ± 0.075 | 21.488 ± 0.130 | 39.223 ± 0.216 |
+| 10 | CoRe-SSOD | 3 | 19.022 ± 0.374 | 39.833 ± 0.449 | 15.531 ± 0.399 | 6.348 ± 0.191 | 21.860 ± 0.387 | 39.483 ± 0.437 |
 
 Aggregation uses only seeds for which all five primary comparison methods have valid final records. SD is sample SD (n−1); unavailable for n=1. No hypothesis-test significance is claimed with this small sample. See `tables/paired_gains.csv` for paired differences. Missing results are not imputed. Mid-training evaluations are not used to select the reported final metric.
 
@@ -71,6 +77,26 @@ Aggregation uses only seeds for which all five primary comparison methods have v
 
 ![Experiment progress](paper_results/figures/experiment_progress.png)
 
+- [05pct_s42_loss](paper_results/figures/05pct_s42_loss.pdf): 05pct_s42: Training loss; raw logged values (no interpolation).
+- [05pct_s42_sup](paper_results/figures/05pct_s42_sup.pdf): 05pct_s42: Supervised loss; raw logged values (no interpolation).
+- [05pct_s42_unsup](paper_results/figures/05pct_s42_unsup.pdf): 05pct_s42: Unsupervised loss; raw logged values (no interpolation).
+- [05pct_s42_stability](paper_results/figures/05pct_s42_stability.pdf): 05pct_s42: Stability loss; raw logged values (no interpolation).
+- [05pct_s42_lr](paper_results/figures/05pct_s42_lr.pdf): 05pct_s42: Learning rate; raw logged values (no interpolation).
+- [05pct_s42_acceptance_pct](paper_results/figures/05pct_s42_acceptance_pct.pdf): 05pct_s42: Accepted candidates (%); raw logged values (no interpolation).
+- [05pct_s42_candidates](paper_results/figures/05pct_s42_candidates.pdf): 05pct_s42: Pseudo-label candidates; raw logged values (no interpolation).
+- [05pct_s42_accepted](paper_results/figures/05pct_s42_accepted.pdf): 05pct_s42: Accepted pseudo-labels; raw logged values (no interpolation).
+- [05pct_s42_zone1_count](paper_results/figures/05pct_s42_zone1_count.pdf): 05pct_s42: Zone 1 count; raw logged values (no interpolation).
+- [05pct_s42_zone2_count](paper_results/figures/05pct_s42_zone2_count.pdf): 05pct_s42: Zone 2 count; raw logged values (no interpolation).
+- [05pct_s42_degradation_mean](paper_results/figures/05pct_s42_degradation_mean.pdf): 05pct_s42: Mean degradation; raw logged values (no interpolation).
+- [05pct_s42_suppressed_bg](paper_results/figures/05pct_s42_suppressed_bg.pdf): 05pct_s42: Suppressed background; raw logged values (no interpolation).
+- [05pct_s42_core_ssod_clear_thresholds](paper_results/figures/05pct_s42_core_ssod_clear_thresholds.pdf): 05pct_s42, core_ssod, clear: thresholds. Risk-target violations are retained.
+- [05pct_s42_core_ssod_clear_risk](paper_results/figures/05pct_s42_core_ssod_clear_risk.pdf): 05pct_s42, core_ssod, clear: risk. Risk-target violations are retained.
+- [05pct_s42_core_ssod_clear_fdr_recall](paper_results/figures/05pct_s42_core_ssod_clear_fdr_recall.pdf): 05pct_s42, core_ssod, clear: fdr_recall. Risk-target violations are retained.
+- [05pct_s42_core_ssod_clear_effective_n](paper_results/figures/05pct_s42_core_ssod_clear_effective_n.pdf): 05pct_s42, core_ssod, clear: effective_n. Risk-target violations are retained.
+- [05pct_s42_core_ssod_degraded_thresholds](paper_results/figures/05pct_s42_core_ssod_degraded_thresholds.pdf): 05pct_s42, core_ssod, degraded: thresholds. Risk-target violations are retained.
+- [05pct_s42_core_ssod_degraded_risk](paper_results/figures/05pct_s42_core_ssod_degraded_risk.pdf): 05pct_s42, core_ssod, degraded: risk. Risk-target violations are retained.
+- [05pct_s42_core_ssod_degraded_fdr_recall](paper_results/figures/05pct_s42_core_ssod_degraded_fdr_recall.pdf): 05pct_s42, core_ssod, degraded: fdr_recall. Risk-target violations are retained.
+- [05pct_s42_core_ssod_degraded_effective_n](paper_results/figures/05pct_s42_core_ssod_degraded_effective_n.pdf): 05pct_s42, core_ssod, degraded: effective_n. Risk-target violations are retained.
 - [10pct_s123_final_ap](paper_results/figures/10pct_s123_final_ap.pdf): 10pct_s123: completed endpoint AP; missing runs omitted.
 - [10pct_s123_all_metrics](paper_results/figures/10pct_s123_all_metrics.pdf): 10pct_s123: six final COCO metrics.
 - [10pct_s123_eval_AP](paper_results/figures/10pct_s123_eval_AP.pdf): 10pct_s123: AP on full validation; recorded evaluation points only.
@@ -100,6 +126,8 @@ Aggregation uses only seeds for which all five primary comparison methods have v
 - [10pct_s123_core_ssod_degraded_risk](paper_results/figures/10pct_s123_core_ssod_degraded_risk.pdf): 10pct_s123, core_ssod, degraded: risk. Risk-target violations are retained.
 - [10pct_s123_core_ssod_degraded_fdr_recall](paper_results/figures/10pct_s123_core_ssod_degraded_fdr_recall.pdf): 10pct_s123, core_ssod, degraded: fdr_recall. Risk-target violations are retained.
 - [10pct_s123_core_ssod_degraded_effective_n](paper_results/figures/10pct_s123_core_ssod_degraded_effective_n.pdf): 10pct_s123, core_ssod, degraded: effective_n. Risk-target violations are retained.
+- [10pct_s2026_final_ap](paper_results/figures/10pct_s2026_final_ap.pdf): 10pct_s2026: completed endpoint AP; missing runs omitted.
+- [10pct_s2026_all_metrics](paper_results/figures/10pct_s2026_all_metrics.pdf): 10pct_s2026: six final COCO metrics.
 - [10pct_s2026_eval_AP](paper_results/figures/10pct_s2026_eval_AP.pdf): 10pct_s2026: AP on full validation; recorded evaluation points only.
 - [10pct_s2026_eval_AP50](paper_results/figures/10pct_s2026_eval_AP50.pdf): 10pct_s2026: AP50 on full validation; recorded evaluation points only.
 - [10pct_s2026_eval_AP75](paper_results/figures/10pct_s2026_eval_AP75.pdf): 10pct_s2026: AP75 on full validation; recorded evaluation points only.
@@ -118,6 +146,7 @@ Aggregation uses only seeds for which all five primary comparison methods have v
 - [10pct_s2026_zone2_count](paper_results/figures/10pct_s2026_zone2_count.pdf): 10pct_s2026: Zone 2 count; raw logged values (no interpolation).
 - [10pct_s2026_degradation_mean](paper_results/figures/10pct_s2026_degradation_mean.pdf): 10pct_s2026: Mean degradation; raw logged values (no interpolation).
 - [10pct_s2026_suppressed_bg](paper_results/figures/10pct_s2026_suppressed_bg.pdf): 10pct_s2026: Suppressed background; raw logged values (no interpolation).
+- [10pct_s2026_quality_sum](paper_results/figures/10pct_s2026_quality_sum.pdf): 10pct_s2026: Quality sum; raw logged values (no interpolation).
 - [10pct_s2026_core_ssod_clear_thresholds](paper_results/figures/10pct_s2026_core_ssod_clear_thresholds.pdf): 10pct_s2026, core_ssod, clear: thresholds. Risk-target violations are retained.
 - [10pct_s2026_core_ssod_clear_risk](paper_results/figures/10pct_s2026_core_ssod_clear_risk.pdf): 10pct_s2026, core_ssod, clear: risk. Risk-target violations are retained.
 - [10pct_s2026_core_ssod_clear_fdr_recall](paper_results/figures/10pct_s2026_core_ssod_clear_fdr_recall.pdf): 10pct_s2026, core_ssod, clear: fdr_recall. Risk-target violations are retained.
@@ -155,8 +184,8 @@ Aggregation uses only seeds for which all five primary comparison methods have v
 - [10pct_s42_core_ssod_degraded_risk](paper_results/figures/10pct_s42_core_ssod_degraded_risk.pdf): 10pct_s42, core_ssod, degraded: risk. Risk-target violations are retained.
 - [10pct_s42_core_ssod_degraded_fdr_recall](paper_results/figures/10pct_s42_core_ssod_degraded_fdr_recall.pdf): 10pct_s42, core_ssod, degraded: fdr_recall. Risk-target violations are retained.
 - [10pct_s42_core_ssod_degraded_effective_n](paper_results/figures/10pct_s42_core_ssod_degraded_effective_n.pdf): 10pct_s42, core_ssod, degraded: effective_n. Risk-target violations are retained.
-- [10pct_paired_mean_sd](paper_results/figures/10pct_paired_mean_sd.pdf): 10% labeled: mean ± sample SD of 2 complete paired seeds (black dots); SD unavailable if n=1.
-- [10pct_paired_all_metrics](paper_results/figures/10pct_paired_all_metrics.pdf): 10% labeled: paired mean and sample SD across all six metrics; n=2.
+- [10pct_paired_mean_sd](paper_results/figures/10pct_paired_mean_sd.pdf): 10% labeled: mean ± sample SD of 3 complete paired seeds (black dots); SD unavailable if n=1.
+- [10pct_paired_all_metrics](paper_results/figures/10pct_paired_all_metrics.pdf): 10% labeled: paired mean and sample SD across all six metrics; n=3.
 - [10pct_paired_gains](paper_results/figures/10pct_paired_gains.pdf): 10% labeled: paired final AP differences; no significance claim.
 - [experiment_progress](paper_results/figures/experiment_progress.pdf): Progress from final CSV and last logged step; not a wall-clock estimate.
 - [observed_runtime](paper_results/figures/observed_runtime.pdf): Trainer-reported elapsed time; not GPU kernel timing or isolated benchmark.

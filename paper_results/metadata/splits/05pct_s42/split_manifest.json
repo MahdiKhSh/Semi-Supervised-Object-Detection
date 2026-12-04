@@ -1,0 +1,30 @@
+{
+  "seed": 42,
+  "label_fraction": 0.05,
+  "labeled_images": 3500,
+  "unlabeled_images": 66500,
+  "validation_images": 10000,
+  "labeled_name_sha256": "075bbf259d4be434b6280e2c204ce6a2731a000da4ab1a9a9be35dbc317f06c8",
+  "train_source_sha256": "b1649f3780963f50054ed230340b87af9d970f3e75482a494905e3f57c7c2987",
+  "val_source_sha256": "166d870a0c57f8d6446ce43705d8ab9173a70bb2c7e58153fce91234bd826a74",
+  "artifact_sha256": {
+    "train_attributes.json": "4b8012fde869fd2e899ae7b506de3aea21a5ed5ef2f24af25d790c62fbb01c1b",
+    "labeled.json": "6e40ccb5a69ee0ff82e9be41e0e772b94cfdfef3121d6e1e667f7e02ad2a4217",
+    "unlabeled.json": "728b235088a3c31a018021bac92fa25b5cd23a6dd847ccbea4ddf7ed4ac61be8",
+    "val.json": "403f3396d22f047e0a8a37c354c4ed7f2251e41cde2e6f8d1223a4a11fe8e179"
+  },
+  "split_fingerprint": "87f10a6f900fc3da087a60b1e49e6d9bf972a5c70e87e52c6500f9796bf2e484",
+  "classes": [
+    "pedestrian",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle",
+    "traffic light",
+    "traffic sign"
+  ],
+  "warning": "Potential consecutive-frame leakage: split by drive/video IDs if grouping metadata is available."
+}
